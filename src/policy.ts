@@ -124,7 +124,7 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
   const claimed = parseHttpUrl(input.url);
   const requested = input.requestUrl ? parseHttpUrl(input.requestUrl) : null;
   if (needsHost && !requested) {
-    return deny("REQUEST_CONTEXT_MISSING", "the requested URL is unknown; call the API through guard.wrapFetch()");
+    return deny("REQUEST_CONTEXT_MISSING", "the requested URL is unknown; call the API through guard.fetch()");
   }
   const subject = requested ?? claimed;
   if (!subject) return deny("INSECURE_URL", "payment resource URL is not a valid http(s) URL");

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import type { AuditEntry } from "./types.js";
 
 const GENESIS = "0".repeat(64);
@@ -25,11 +25,14 @@ export interface AuditOptions {
 /**
  * Append-only log where every entry commits to the previous one (SHA-256 chain).
  * Editing or deleting a line in the middle is detectable with verify().
- * Note: a hash chain cannot detect truncation of the tail; ship entries off-box with onEvent for that.
+ * Limits: the chain is an unkeyed SHA-256, so it detects accidental or partial edits but not someone who can rewrite the
+ * whole file and recompute every hash. It cannot detect truncation of the tail either: ship entries off-box with onEvent.
+ * Use one log file per writing process; concurrent writers re-sync before each append but can still race.
  */
 export class AuditLog {
   private seq = 0;
   private prev = GENESIS;
+  private size = -1; // file size after our last write; if it differs, another writer appended and we re-sync first
   readonly entries: AuditEntry[] = [];
   constructor(private opts: AuditOptions = {}) {
     if (opts.path && existsSync(opts.path)) {
@@ -43,10 +46,23 @@ export class AuditLog {
       }
     }
   }
+  private resyncFromFile(): void {
+    const path = this.opts.path;
+    if (!path || !existsSync(path)) return;
+    const size = statSync(path).size;
+    if (size === this.size) return;
+    const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+    const last = lines.length ? (JSON.parse(lines[lines.length - 1] as string) as AuditEntry) : undefined;
+    if (last && last.seq >= this.seq) { this.seq = last.seq; this.prev = last.hash; }
+  }
   append(event: string, data: Record<string, unknown> = {}): AuditEntry {
+    this.resyncFromFile();
     const base = { seq: this.seq + 1, ts: new Date((this.opts.now ?? Date.now)()).toISOString(), event, data, prevHash: this.prev };
     const entry: AuditEntry = { ...base, hash: hashOf(base) };
-    if (this.opts.path) appendFileSync(this.opts.path, JSON.stringify(entry) + "\n", { mode: 0o600 });
+    if (this.opts.path) {
+      appendFileSync(this.opts.path, JSON.stringify(entry) + "\n", { mode: 0o600 });
+      this.size = statSync(this.opts.path).size;
+    }
     this.seq = entry.seq;
     this.prev = entry.hash;
     this.entries.push(entry);

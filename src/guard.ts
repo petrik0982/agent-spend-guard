@@ -39,6 +39,7 @@ export class SpendGuard {
   private now: () => number;
   private als = new AsyncLocalStorage<FetchContext>();
   private pending = new Map<string, string[]>();
+  private signedIds = new Set<string>();
 
   constructor(private opts: GuardOptions) {
     this.policy = resolvePolicy(opts.policy);
@@ -208,8 +209,10 @@ export class SpendGuard {
   }
 
   private afterSigned(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
-    const id = this.peek(url, r);
+    // identical payments can be in flight at once: mark the first reserved id that is not signed yet
+    const id = this.pending.get(this.key(url, r))?.find((x) => !this.signedIds.has(x));
     if (!id) return;
+    this.signedIds.add(id);
     this.store.atomically((tx) => tx.update(id, { state: "signed" }));
     this.audit.append("payment_signed", { id });
   }
@@ -239,13 +242,11 @@ export class SpendGuard {
     }
   }
 
-  private peek(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
-    return this.pending.get(this.key(url, r))?.[0];
-  }
   private take(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
     const k = this.key(url, r);
     const q = this.pending.get(k);
     const id = q?.shift();
+    if (id) this.signedIds.delete(id);
     if (q && q.length === 0) this.pending.delete(k);
     return id;
   }

@@ -1,5 +1,5 @@
 {
-  "name": "agent-spend-guard",
+  "name": "@petrik0982/agent-spend-guard",
   "version": "0.1.0",
   "description": "Stateful spend controls for AI agents that pay over x402: daily budgets, host/payee allow-lists, rate limits, approvals, kill switch and a tamper-evident audit log.",
   "license": "MIT",
@@ -29,7 +29,9 @@
     "live": "tsx examples/live/live-e2e.ts",
     "signer": "tsx src/signer/cli.ts",
     "signer:init": "tsx src/signer/init.ts",
-    "attacks": "tsx attacks/run.ts"
+    "attacks": "tsx attacks/run.ts",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "prepare": "npm run build"
   },
   "keywords": [
     "x402",
@@ -66,5 +68,14 @@
   },
   "bin": {
     "asg-signer": "dist/signer/cli.js"
+  },
+  "author": "petrik0982",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/petrik0982/agent-spend-guard.git"
+  },
+  "homepage": "https://github.com/petrik0982/agent-spend-guard#readme",
+  "bugs": {
+    "url": "https://github.com/petrik0982/agent-spend-guard/issues"
   }
 }

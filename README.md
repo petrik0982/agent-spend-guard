@@ -18,7 +18,7 @@ Server asks for a 24h signed authorization           |  $0.05             |  $0
 TOTAL SPENT                                          |  $85.96            |  $0.47
 ```
 
-The demo runs offline against a hostile mock server (real x402 v2 wire format, fake signatures): no wallet, no network, no money.
+The bare client in this table has the official SDK's own $1 per-payment cap switched off (`setSpendControls(false)`), to show what a client without any memory does. With that cap on, the greedy-offer and price-surge rows would shrink; the loop, unknown-payee and budget cases would not. The demo runs offline against a hostile mock server (real x402 v2 wire format, fake signatures): no wallet, no network, no money.
 
 ## Why
 
@@ -41,10 +41,16 @@ Agents loop, get prompt-injected, and talk to servers that lie. Agent payment tr
 
 ## Quick start
 
+Not published on npm. (The unscoped name `agent-spend-guard` on npm belongs to someone else's unrelated package; do not install that one.) Install from GitHub:
+
+```
+npm i github:petrik0982/agent-spend-guard
+```
+
 ```ts
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
-import { SpendGuard, SqliteStore, usdc } from "agent-spend-guard";
+import { SpendGuard, SqliteStore, usdc } from "@petrik0982/agent-spend-guard";
 
 const client = new x402Client().register("eip155:84532", new ExactEvmScheme(signer));
 
@@ -96,7 +102,7 @@ agent process                              signer process (holds the key)
 ```
 
 ```ts
-import { createRemoteSigner } from "agent-spend-guard";
+import { createRemoteSigner } from "@petrik0982/agent-spend-guard";
 const signer = await createRemoteSigner({ url: "http://signer:4030", token: process.env.SIGNER_TOKEN! });
 client.register("eip155:84532", new ExactEvmScheme(signer)); // no private key in this process
 ```
@@ -162,12 +168,12 @@ All of these are covered by tests (`npm test`, 127 tests, including 40 for the s
 | `schemes` | allowed x402 schemes | `["exact"]` |
 | `allowedHosts` / `blockedHosts` | exact host or `*.example.com` (subdomains only) | none |
 | `allowedPayTo` / `blockedPayTo` | recipient addresses | none |
-| `approveNewPayees` | ask a human on the first payment to each recipient | `false` |
+| `approveNewPayees` | ask a human on the first payment to each recipient (SpendGuard only; the signer rejects it) | `false` |
 | `requireHttps`, `allowInsecureLocalhost` | plain http only for localhost, and only if enabled | `true`, `false` |
 | `requireResourceHostMatch` | deny if the 402 names a different host than the one requested | `true` |
 | `maxTimeoutSeconds` | longest signed-authorization validity accepted | `300` |
 | `maxPaymentsPerMinute` | across all hosts | `30` |
-| `duplicateWindowSeconds` | identical payment (url, payee, amount, asset) inside this window is a loop; `0` disables | `3` |
+| `duplicateWindowSeconds` | identical payment (url, payee, amount, asset) inside this window is a loop; `0` disables. A slower loop is stopped only by the rate limit and the daily budget | `3` |
 
 Controls: `guard.halt(reason)`, `guard.resume()`, `guard.stats()`, `guard.audit`, `AuditLog.verifyFile(path)`.
 The resolved policy is frozen: nothing the agent does at runtime can loosen it.
@@ -189,11 +195,13 @@ Without Docker: Node 22.5+, `npm ci && npm test && npm run demo`.
 ## Honest limits (v0.1)
 
 - **The guard alone runs in the agent's process.** It protects against bugs, loops, prompt injection and hostile servers, but not against an attacker who controls that process: they can read the key. Use the signer service above so the key is never in the agent. The signer itself must still be protected (private network, its own host or container, file permissions on `.signer.env`); someone who takes over the signer host has the key.
-- **Not audited.** Treat as pre-1.0 security software. Review the code (about 800 lines in `src/`) before relying on it. Issues and reviews welcome.
+- **Not audited.** Treat as pre-1.0 security software. Review the code (about 800 lines in the core, about 1,350 with the signer service) before relying on it. Issues and reviews welcome.
 - **x402 v2, "exact" scheme.** Tested against a mock server speaking the real wire format, and live on Base Sepolia (public testnet facilitator, real USDC testnet transfers). Mainnet, Solana, the `upto` scheme and other facilitators are untested.
 - **Budgets are in token units, not dollars.** There is no price oracle. Use stablecoins.
 - **Uses `node:sqlite`**, which Node still marks experimental. The default `MemoryStore` has no such dependency.
-- **A hash chain detects edits and deleted lines, not a truncated tail.** Ship entries off the box with `onAuditEvent` if that matters to you.
+- **The audit log is tamper-evident, not tamper-proof.** The chain is an unkeyed SHA-256: it catches edits and deleted lines, but whoever can write the file can recompute every hash, and a truncated tail is invisible. In-process, that writer is the agent itself. Ship entries off the box with `onAuditEvent` if that matters to you. Use one log file per process.
+- **The signer container runs as root and keeps the key in plain text in `.signer.env`.** Fine for a testnet throwaway key, not for mainnet money. Harden it (non-root user, secrets manager, built image instead of `tsx`) before any real use.
+- **The loop check is a 3-second window.** A slow loop is caught by the rate limit and the daily budget, not by `DUPLICATE`.
 - A payment that was signed but whose outcome is unknown is counted as spent until its authorization expires. This is deliberately conservative and can briefly under-use the budget.
 
 ## License

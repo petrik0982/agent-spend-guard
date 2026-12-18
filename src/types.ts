@@ -91,7 +91,7 @@ export type Decision =
 
 export interface PaymentInput {
   url: string;
-  /** Host that was really requested, or undefined if the caller did not use guard.wrapFetch. */
+  /** Host that was really requested, or undefined if the caller did not use guard.fetch. */
   requestHost?: string;
   requestUrl?: string;
   network: string;

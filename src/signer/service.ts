@@ -68,6 +68,7 @@ export class SignerService {
       for (const k of ["allowedHosts", "blockedHosts", "requireHttps", "allowInsecureLocalhost", "requireResourceHostMatch"]) {
         if (k in p) throw new Error(`agent ${id}: "${k}" cannot be enforced by a signer (it never sees URLs); set it on the agent-side SpendGuard`);
       }
+      if (p.approveNewPayees) throw new Error(`agent ${id}: "approveNewPayees" is not supported by a signer (there is no human to ask); use payee allow-lists instead`);
       this.policies.set(id, resolvePolicy({ ...a.policy, requireHttps: false, requireResourceHostMatch: false, duplicateWindowSeconds: a.policy.duplicateWindowSeconds ?? 0 }));
     }
     const ao: AuditOptions = { now: this.now };

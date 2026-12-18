@@ -218,8 +218,8 @@ describe("authentication and the HTTP surface", () => {
   it("locks out a client after repeated bad tokens (brute-force control)", async () => {
     const { url } = await boot(undefined, {}, { maxAuthFailuresPerMinute: 5 });
     for (let i = 0; i < 5; i++) await post(url, "bad-token-bad-token-bad-1" + i, td());
-    const r = await post(url, TOKEN_A, td()); // even a correct token is refused while locked
-    expect(r.status).toBe(429);
+    expect((await post(url, "bad-token-bad-token-bad-99", td())).status).toBe(429); // more guesses are refused
+    expect((await post(url, TOKEN_A, td())).status).toBe(200); // a legitimate agent sharing the IP is not locked out
   });
   it("rejects oversized bodies, non-JSON, wrong content types and unknown routes", async () => {
     const { url } = await boot();

@@ -67,12 +67,17 @@ export function createSignerServer(svc: SignerService, opts: SignerServerOptions
       const url = new URL(req.url ?? "/", "http://signer");
       if (req.method === "GET" && url.pathname === "/healthz") return send(res, 200, { ok: true });
 
-      if (locked(ip)) return fail(res, 429, "TOO_MANY_FAILURES", "too many failed authentications; try again later");
       const m = /^Bearer ([A-Za-z0-9_-]{16,200})$/.exec(String(req.headers.authorization ?? ""));
       const token = m?.[1];
       const agent = token ? svc.authenticateAgent(token) : undefined;
       const admin = token ? svc.isAdmin(token) : false;
-      if (!agent && !admin) { failedAuth(ip); return fail(res, 401, "UNAUTHORIZED", "missing or invalid token"); }
+      if (!agent && !admin) {
+        // Only bad tokens count against an address, and a valid token is never locked out, so an attacker who
+        // shares an IP (NAT, Docker bridge) with a legitimate agent cannot lock that agent out.
+        if (locked(ip)) return fail(res, 429, "TOO_MANY_FAILURES", "too many failed authentications; try again later");
+        failedAuth(ip);
+        return fail(res, 401, "UNAUTHORIZED", "missing or invalid token");
+      }
 
       // ---- agent routes -----------------------------------------------------
       if (url.pathname === "/v1/address" && req.method === "GET") {
