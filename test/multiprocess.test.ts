@@ -52,3 +52,24 @@ describe("T6: several processes share one budget", () => {
     expect(sum("refused")).toBe(8 * 30 - 5);
   }, 60_000);
 });
+
+/**
+ * Found by the CI matrix (Node 22.13 runner): opening one SQLite file from many processes at the same instant used to
+ * fail with "database is locked", because the busy timeout was set after the journal-mode switch that needs the lock.
+ * Hypothesis: 24 processes that open the same new file together all succeed.
+ */
+describe("opening the same database from many processes at once", () => {
+  it("24 simultaneous opens, none fails", async () => {
+    const d = mkdtempSync(join(tmpdir(), "mp-open-")); dirs.push(d);
+    const db = join(d, "shared.db");
+    const startAt = Date.now() + 3500;
+    const runs = Array.from({ length: 24 }, () => new Promise<string>((resolve) => {
+      const child = spawn(process.execPath, ["--import", "tsx", join(process.cwd(), "test/support/open-worker.ts"), db, String(startAt)],
+        { env: { ...process.env, NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      child.stdout.on("data", (b) => (out += b));
+      child.on("close", () => resolve(out.trim()));
+    }));
+    expect(await Promise.all(runs)).toEqual(Array(24).fill("ok"));
+  }, 60_000);
+});

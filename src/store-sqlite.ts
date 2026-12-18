@@ -14,9 +14,28 @@ export class SqliteStore implements SpendStore {
   private db: DatabaseSync;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    // Setting busy_timeout first helps, but SQLite still answers "locked" at once in a few start-up situations (for
+    // example while another process is switching the file to WAL), because waiting there could deadlock. So the
+    // one-time set-up is retried for a few seconds. Only "locked/busy" errors are retried; everything else throws.
+    const deadline = Date.now() + 5000;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        this.initialise();
+        return;
+      } catch (e) {
+        const busy = /database is locked|SQLITE_BUSY|busy/i.test(String((e as Error).message));
+        if (!busy || Date.now() > deadline) throw e;
+        const wait = 10 + Math.floor(Math.random() * 40) * (1 + Math.min(attempt, 5));
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); // synchronous sleep, the constructor cannot await
+      }
+    }
+  }
+  private initialise() {
+    this.db.exec("PRAGMA busy_timeout = 5000");
+    // Reading the mode needs no lock; only switch when the file is not in WAL yet.
+    const mode = (this.db.prepare("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode;
+    if (mode.toLowerCase() !== "wal") this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS spends (
         id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL,
         network TEXT NOT NULL, asset TEXT NOT NULL, amount TEXT NOT NULL, pay_to TEXT NOT NULL,
