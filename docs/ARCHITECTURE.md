@@ -66,6 +66,7 @@ Any change that breaks one of these is rejected.
 | I7 | A nonce is signed at most once, across agents | `signer/service.ts` |
 | I8 | A payment whose outcome is unknown (no receipt, or a receipt we do not believe) stays in the budget for 24 h | `guard.ts` |
 | I9 | A resolved policy is frozen | `policy.ts` |
+| I12 | Budget is given back only on a chain answer "unused" after `validBefore` + grace; "unknown" never releases; a signature unresolved after 24 h is presumed spent | `guard.ts` (`reconcile`, `presumeSpent`) |
 | I11 | Nothing a server says in a receipt lowers the books before the authorization expires | `guard.ts` (`afterResponse`) |
 | I10 | Errors do not leak keys, stacks or tokens; tokens are stored hashed and compared in constant time | `signer/` |
 

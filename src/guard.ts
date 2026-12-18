@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { x402Client } from "@x402/core/client";
+import type { ChainVerifier } from "./chain.js";
 import { AuditLog, type AuditOptions } from "./audit.js";
 import { formatAtomic } from "./money.js";
 import {
@@ -47,6 +48,12 @@ export interface GuardOptions {
   approvalTimeoutMs?: number;
   /** If this file exists, every payment is denied. `touch` it from anywhere to stop an agent. */
   killSwitchFile?: string;
+  /**
+   * Optional. Lets `reconcile()` ask the chain whether a signature was spent. Without it nothing is ever given back early.
+   */
+  chainVerifier?: ChainVerifier;
+  /** Seconds after `validBefore` before an "unused" answer is believed (lagging nodes, reorgs). Default 300. */
+  reconcileGraceSeconds?: number;
   now?: () => number;
 }
 
@@ -263,6 +270,7 @@ export class SpendGuard {
     if (halted) return { action: "deny", code: "HALTED", message: `spending is halted: ${halted}` };
     const now = this.now();
     return this.store.atomically((tx) => {
+      tx.presumeSpent(now - DAY_MS);
       const d = evaluate(this.policy, input, { records: tx.since(now - DAY_MS), now, lifetime: tx });
       return d.action === "approve" && approved ? { action: "allow" as const } : d;
     });
@@ -329,6 +337,7 @@ export class SpendGuard {
     const now = this.now();
     const id = randomUUID();
     const reserved = this.store.atomically((tx) => {
+      tx.presumeSpent(now - DAY_MS);
       const d = evaluate(this.policy, input, { records: tx.since(now - DAY_MS), now, lifetime: tx });
       const ok = d.action === "allow" || (d.action === "approve" && approved);
       if (!ok) return d;
@@ -409,6 +418,75 @@ export class SpendGuard {
     return typeof auth?.nonce === "string" && auth.nonce !== "" ? auth.nonce.toLowerCase() : undefined;
   }
 
+  /** What a chain check needs to find this signature again: nonce, payer and the end of its validity. */
+  private authFacts(payload: { payload?: Record<string, unknown> } | undefined): Partial<SpendRecord> {
+    const auth = payload?.payload?.authorization as { from?: unknown; validBefore?: unknown } | undefined;
+    const out: Partial<SpendRecord> = {};
+    const nonce = this.nonceOf(payload);
+    if (nonce !== undefined) out.nonce = nonce;
+    if (typeof auth?.from === "string" && auth.from !== "") out.payer = auth.from.toLowerCase();
+    const vb = typeof auth?.validBefore === "string" || typeof auth?.validBefore === "number" ? Number(auth.validBefore) : NaN;
+    if (Number.isFinite(vb) && vb > 0) out.validUntil = vb * 1000;
+    return out;
+  }
+
+  /**
+   * Ask the chain about signatures whose outcome we do not know (signed without a receipt, or disputed) and fix the books.
+   *  - spent on chain       -> settled (counted for good, whatever the server said)
+   *  - unused and long past `validBefore` -> failed (budget given back: nobody can submit it any more)
+   *  - anything else (still valid, unknown, no verifier, RPC error) -> unchanged, still counted
+   * Safe to call as often as you like, from a timer or a cron job. Returns how many records changed.
+   */
+  async reconcile(): Promise<{ settled: number; released: number; unknown: number }> {
+    const v = this.opts.chainVerifier;
+    const out = { settled: 0, released: 0, unknown: 0 };
+    if (!v) return out;
+    const graceMs = (this.opts.reconcileGraceSeconds ?? 300) * 1000;
+    const open = this.store
+      .atomically((tx) => tx.since(this.now() - DAY_MS))
+      .filter((r) => (r.state === "signed" || r.state === "disputed") && r.nonce && r.payer && r.validUntil !== undefined);
+    for (const r of open) {
+      let status: Awaited<ReturnType<ChainVerifier["authorizationState"]>>;
+      try {
+        status = await v.authorizationState({ network: r.network, asset: r.asset, payer: r.payer!, nonce: r.nonce! });
+      } catch {
+        status = "unknown";
+      }
+      // "unused" is only believed once nobody can submit the authorization any more
+      const believable = status === "used" || (status === "unused" && this.now() > r.validUntil! + graceMs);
+      if (!believable) {
+        out.unknown++;
+        continue;
+      }
+      const next = status === "used" ? "settled" : "failed";
+      // the state may have changed while we were waiting for the chain (a receipt arrived): only move records still open
+      const moved = this.store.atomically((tx) => {
+        const cur = tx.get(r.id);
+        if (!cur || (cur.state !== "signed" && cur.state !== "disputed")) return false;
+        tx.update(r.id, { state: next });
+        return true;
+      });
+      if (!moved) continue;
+      if (next === "settled") out.settled++;
+      else out.released++;
+      this.forget(r.id);
+      this.auditAfterMoney(next === "settled" ? "payment_settled_on_chain" : "payment_released_unused", { id: r.id, nonce: r.nonce });
+    }
+    return out;
+  }
+
+  /** Drop an id from the in-memory queues once the chain has decided it. */
+  private forget(id: string) {
+    for (const [k, q] of this.pending) {
+      const i = q.findIndex((e) => e.id === id);
+      if (i < 0) continue;
+      const [e] = q.splice(i, 1);
+      if (e?.nonce !== undefined) this.byNonce.delete(e.nonce);
+      if (q.length === 0) this.pending.delete(k);
+    }
+    this.signedIds.delete(id);
+  }
+
   private afterSigned(
     url: string,
     r: { network: string; asset: string; amount: string; payTo: string },
@@ -419,15 +497,20 @@ export class SpendGuard {
     const id = entry?.id;
     if (!entry || !id) return;
     const nonce = this.nonceOf(payload);
+    const facts = this.authFacts(payload);
     if (nonce !== undefined && !this.byNonce.has(nonce)) {
       entry.nonce = nonce;
       this.byNonce.set(nonce, id);
     }
+    // With a nonce a late receipt can be matched exactly, so the entry lives as long as the record counts. Without one the
+    // only match is by arrival order, and a dead entry at the head would capture the NEXT payment's receipt: it is forgotten
+    // when its validity ends (the record keeps counting in the books either way).
+    if (nonce !== undefined && entry.nonce === nonce) entry.expiresAt = this.now() + DAY_MS;
     this.signedIds.add(id);
     // From here a signature exists. Its validity runs out after a few minutes, but that is not when the danger ends: the
     // server may submit it to the chain at any moment before then and simply never tell us, so "expired" proves nothing
     // about whether the money moved. Without a chain check the only safe books are the signer's: it counts for 24 h.
-    this.store.atomically((tx) => tx.update(id, { state: "signed", expiresAt: this.now() + DAY_MS }));
+    this.store.atomically((tx) => tx.update(id, { state: "signed", expiresAt: this.now() + DAY_MS, ...facts }));
     this.auditAfterMoney("payment_signed", { id });
   }
 
