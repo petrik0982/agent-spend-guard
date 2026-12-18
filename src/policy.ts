@@ -195,6 +195,9 @@ export function recordCounts(r: SpendRecord, now: number): boolean {
   return false;
 }
 
+/** Shortest authorization validity the guard accepts (seconds); capped by the policy maximum when that is smaller. */
+export const MIN_TIMEOUT_SECONDS = 10;
+
 /**
  * Checks that need no history. Used both as a pre-filter on the 402's `accepts` list
  * (so the client can fall back to a compliant option) and as the first stage of the full check.
@@ -207,7 +210,16 @@ export function evaluateStateless(policy: ResolvedPolicy, input: PaymentInput): 
   if (!rule) return deny("ASSET_NOT_ALLOWED", `asset ${input.asset} on ${input.network} is not allowed`);
   const amount = parseAtomic(input.amount);
   if (amount === null || amount === 0n) return deny("INVALID_AMOUNT", "payment amount is not a positive integer");
-  if (!Number.isFinite(input.maxTimeoutSeconds) || input.maxTimeoutSeconds > policy.maxTimeoutSeconds) {
+  // Both ends matter. A validity of 0, below 0 or a fraction gives a reservation that is born already expired and so counts
+  // for nothing, while a signature with a validity the server chose may still exist: the books would lose track of it.
+  const minTimeout = Math.min(MIN_TIMEOUT_SECONDS, policy.maxTimeoutSeconds);
+  if (!Number.isInteger(input.maxTimeoutSeconds) || input.maxTimeoutSeconds < minTimeout) {
+    return deny(
+      "TIMEOUT_INVALID",
+      `authorization validity ${String(input.maxTimeoutSeconds)}s is not a whole number of at least ${minTimeout}s`,
+    );
+  }
+  if (input.maxTimeoutSeconds > policy.maxTimeoutSeconds) {
     return deny("TIMEOUT_TOO_LONG", `authorization validity ${input.maxTimeoutSeconds}s exceeds ${policy.maxTimeoutSeconds}s`);
   }
   const payTo = input.payTo.toLowerCase();

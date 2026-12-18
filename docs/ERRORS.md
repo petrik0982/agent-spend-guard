@@ -12,6 +12,7 @@ the agent sees; the signer returns it in the JSON body and writes `sign_denied`.
 | `SCHEME_NOT_ALLOWED` | the server asked for a payment scheme outside `schemes` | usually a server change; do not widen without reading the scheme |
 | `ASSET_NOT_ALLOWED` | token or network is not listed in `assets` | add it only if you mean to pay in it |
 | `INVALID_AMOUNT` | amount is not a positive plain integer string | a hostile or broken server; investigate |
+| `TIMEOUT_INVALID` | the requested validity is not a whole number of seconds, or is shorter than 10 s (or than the policy maximum when that is smaller): the reservation would be born expired and the books would lose track of it | a server or client bug, or an attempt to hide a signature from the budget |
 | `TIMEOUT_TOO_LONG` | the signed authorization would stay valid longer than `maxTimeoutSeconds` | a long-lived signature is a risk; keep the cap |
 | `REQUEST_CONTEXT_MISSING` | the real request URL is unknown: the call did not go through `guard.fetch()` | route paid calls through `guard.fetch()` |
 | `INSECURE_URL` | plain http, or an unparsable resource URL | use https; `allowInsecureLocalhost` is for local development |

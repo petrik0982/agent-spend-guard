@@ -84,7 +84,7 @@ describe("evaluate: stateless rules", () => {
   });
   it("denies long-lived authorizations", () => {
     expect(code(run(policy(), input({ maxTimeoutSeconds: 301 })))).toBe("TIMEOUT_TOO_LONG");
-    expect(code(run(policy(), input({ maxTimeoutSeconds: Number.NaN })))).toBe("TIMEOUT_TOO_LONG");
+    expect(code(run(policy(), input({ maxTimeoutSeconds: Number.NaN })))).toBe("TIMEOUT_INVALID");
   });
   it("payee allow/block lists, case-insensitive", () => {
     expect(code(run(policy({ allowedPayTo: [PAY_TO.toUpperCase()] }), input()))).toBe("allow");

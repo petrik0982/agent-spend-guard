@@ -174,7 +174,7 @@ describe("single-payment checks", () => {
     const over = run({ assets: [rule()], maxTimeoutSeconds: 300 }, input({ maxTimeoutSeconds: 301 }));
     expect(verdict(over)).toBe("TIMEOUT_TOO_LONG");
     expect(message(over)).toMatch(/301s exceeds 300s/);
-    expect(verdict(run({ assets: [rule()] }, input({ maxTimeoutSeconds: Number.NaN })))).toBe("TIMEOUT_TOO_LONG");
+    expect(verdict(run({ assets: [rule()] }, input({ maxTimeoutSeconds: Number.NaN })))).toBe("TIMEOUT_INVALID");
   });
   it("messages say what was refused", () => {
     const p = { assets: [rule()] };
@@ -360,5 +360,32 @@ describe("second round of survivors", () => {
     const future = rec({ createdAt: NOW + 5_000, expiresAt: NOW + 65_000, state: "signed", amount: usdc("0.10") });
     expect(verdict(run({ assets: [rule()], duplicateWindowSeconds: 0 }, input(), [future]))).toBe("allow");
     expect(verdict(run({ assets: [rule()], duplicateWindowSeconds: 3 }, input(), [future]))).toBe("DUPLICATE");
+  });
+});
+
+describe("validity of the authorization (audit W3): both ends are checked", () => {
+  const p = { assets: [rule()], maxTimeoutSeconds: 300 };
+  it.each([
+    0,
+    -1,
+    0.5,
+    9,
+    9.999,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    "60" as unknown as number,
+    null as unknown as number,
+  ])("%j is refused as TIMEOUT_INVALID", (v) => {
+    expect(verdict(run(p, input({ maxTimeoutSeconds: v })))).toBe("TIMEOUT_INVALID");
+  });
+  it("10 s and the maximum are fine, one second over is too long", () => {
+    expect(verdict(run(p, input({ maxTimeoutSeconds: 10 })))).toBe("allow");
+    expect(verdict(run(p, input({ maxTimeoutSeconds: 300 })))).toBe("allow");
+    expect(verdict(run(p, input({ maxTimeoutSeconds: 301 })))).toBe("TIMEOUT_TOO_LONG");
+  });
+  it("when the policy maximum is below 10 s the lower bound follows it, so a legal setting is not unreachable", () => {
+    expect(verdict(run({ assets: [rule()], maxTimeoutSeconds: 5 }, input({ maxTimeoutSeconds: 5 })))).toBe("allow");
+    expect(verdict(run({ assets: [rule()], maxTimeoutSeconds: 5 }, input({ maxTimeoutSeconds: 4 })))).toBe("TIMEOUT_INVALID");
   });
 });
