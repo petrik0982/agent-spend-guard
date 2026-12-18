@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import type { PrivateKeyAccount } from "viem/accounts";
 import { AuditLog, type AuditOptions } from "../audit.js";
 import { formatAtomic } from "../money.js";
-import { evaluate, resolvePolicy, type ResolvedPolicy } from "../policy.js";
+import { assertKnownKeys, evaluate, resolvePolicy, type ResolvedPolicy } from "../policy.js";
 import { MemoryStore, type SpendStore } from "../store.js";
 import type { GuardPolicy, PaymentInput } from "../types.js";
 import { parseTransferAuthorization, SignerDenied } from "./typed-data.js";
@@ -27,7 +27,15 @@ export interface SignerAgent {
   /** sha256 hex of the agent's bearer token (see `signer token`). The token itself is never stored. */
   tokenSha256: string;
   policy: SignerPolicy;
+  /**
+   * By default a signer refuses an agent whose policy has no `allowedPayTo` list: the signer is the last line of
+   * defence for a compromised agent, and without a payee list the attacker chooses the recipient. Set this to
+   * `true` only if you really mean "any recipient, limited by budget alone". The choice is written to the audit log.
+   */
+  allowAnyPayee?: boolean;
 }
+
+const AGENT_KEYS = ["tokenSha256", "policy", "allowAnyPayee"] as const satisfies readonly (keyof SignerAgent)[];
 
 export interface SignerOptions {
   account: PrivateKeyAccount;
@@ -64,9 +72,14 @@ export class SignerService {
     for (const [id, a] of Object.entries(opts.agents)) {
       if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(id)) throw new Error(`bad agent id ${JSON.stringify(id)}`);
       if (!/^[0-9a-f]{64}$/.test(a.tokenSha256)) throw new Error(`agent ${id}: tokenSha256 must be a sha256 hex digest`);
+      assertKnownKeys(a, AGENT_KEYS, `agent ${id}`);
+      if (a.allowAnyPayee !== undefined && typeof a.allowAnyPayee !== "boolean") throw new Error(`agent ${id}: allowAnyPayee must be true or false`);
       const p = a.policy as Record<string, unknown>;
       for (const k of ["allowedHosts", "blockedHosts", "requireHttps", "allowInsecureLocalhost", "requireResourceHostMatch"]) {
         if (k in p) throw new Error(`agent ${id}: "${k}" cannot be enforced by a signer (it never sees URLs); set it on the agent-side SpendGuard`);
+      }
+      if (!a.allowAnyPayee && !(Array.isArray(a.policy.allowedPayTo) && a.policy.allowedPayTo.length > 0)) {
+        throw new Error(`agent ${id}: policy.allowedPayTo must list at least one recipient (or set allowAnyPayee: true to accept any recipient, limited by budget only)`);
       }
       if (p.approveNewPayees) throw new Error(`agent ${id}: "approveNewPayees" is not supported by a signer (there is no human to ask); use payee allow-lists instead`);
       this.policies.set(id, resolvePolicy({ ...a.policy, requireHttps: false, requireResourceHostMatch: false, duplicateWindowSeconds: a.policy.duplicateWindowSeconds ?? 0 }));
@@ -75,7 +88,15 @@ export class SignerService {
     if (opts.auditPath) ao.path = opts.auditPath;
     if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
     this.audit = new AuditLog(ao);
-    this.audit.append("signer_started", { address: opts.account.address, agents: Object.keys(opts.agents) });
+    const anyPayee = Object.entries(opts.agents).filter(([, a]) => a.allowAnyPayee).map(([id]) => id);
+    this.audit.append("signer_started", { address: opts.account.address, agents: Object.keys(opts.agents), anyPayee });
+    if (anyPayee.length > 0) {
+      console.warn(`warning: agent(s) ${anyPayee.join(", ")} may pay any recipient; only the budget limits a compromised agent.`);
+    }
+    if (!opts.store) {
+      // Budgets, the nonce memory and the rate limit all live in the store. In memory they vanish on restart.
+      this.audit.append("ephemeral_store", { note: "no durable store: budgets and nonces are forgotten when this process stops" });
+    }
   }
 
   get address(): `0x${string}` { return this.opts.account.address; }

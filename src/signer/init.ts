@@ -21,7 +21,10 @@ const m = /^AGENT_PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(env);
 if (!m) { console.error("AGENT_PRIVATE_KEY not found in .env"); process.exit(1); }
 const key = m[1] as `0x${string}`;
 const address = privateKeyToAccount(key).address;
-const receiver = (/^RECEIVER_ADDRESS=(0x[0-9a-fA-F]{40})\s*$/m.exec(env)?.[1]) ?? "0x000000000000000000000000000000000000dEaD";
+// No default on purpose (audit item P2): a made-up recipient would end up in the signer's allow-list, and the
+// first payment would either fail or, worse, go to an address nobody controls.
+const receiver = /^RECEIVER_ADDRESS=(0x[0-9a-fA-F]{40})\s*$/m.exec(env)?.[1];
+if (!receiver) { console.error("RECEIVER_ADDRESS=0x... (the address the agent may pay) is missing from .env; add it and run again. Nothing was changed."); process.exit(1); }
 
 const live = token(), sim = token(), admin = token();
 mkdirSync("signer-data", { recursive: true });

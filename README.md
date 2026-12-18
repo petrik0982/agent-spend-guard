@@ -50,7 +50,8 @@ npm i github:petrik0982/agent-spend-guard
 ```ts
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
-import { SpendGuard, SqliteStore, usdc } from "@petrik0982/agent-spend-guard";
+import { SpendGuard, usdc } from "@petrik0982/agent-spend-guard";
+import { SqliteStore } from "@petrik0982/agent-spend-guard/sqlite"; // optional: durable store, needs Node 22.13+
 
 const client = new x402Client().register("eip155:84532", new ExactEvmScheme(signer));
 
@@ -79,7 +80,7 @@ const res = await pay("https://api.weather.example/forecast");
 
 Both steps matter. `attach` enforces the rules; `guard.fetch` tells the guard which host *actually* answered with the 402, so a hostile server cannot name a trusted host inside its response. If you configure host rules and forget `guard.fetch`, payments are denied (`REQUEST_CONTEXT_MISSING`), not allowed.
 
-Everything is denied unless the policy says otherwise: unknown asset, unknown network, no approver for an approval-gated payment, malformed amount, and so on.
+Assets, networks, schemes and amounts are denied unless the policy lists them; so is an approval-gated payment with no approver, and a malformed amount. **Hosts and recipients are different: if you set no `allowedHosts` and no `allowedPayTo`, any host and any recipient is allowed** (a stricter default is planned, see the audit follow-up). Set both. A key the policy does not know ("allowedPayto") is an error, never silently ignored.
 
 ## Verified on Base Sepolia
 
@@ -100,6 +101,13 @@ agent process                              signer process (holds the key)
   SpendGuard (host rules, loops, approval)   validates every request, enforces payee / cap / budget / rate
   ExactEvmScheme(remoteSigner) ──token──▶    signs ONLY EIP-3009 TransferWithAuthorization
 ```
+
+Rules the signer enforces at start-up, because it is the last line of defence for a compromised agent:
+
+- every agent needs a non-empty `allowedPayTo`, unless you write `allowAnyPayee: true` for it (recorded in the audit log);
+- `dbPath` and `auditPath` are required; `--ephemeral` (in-memory budgets) and `--stdout-audit` exist for development and say so loudly;
+- unknown keys in `signer.config.json` are errors, so a typo cannot weaken the setup;
+- `signer:init` refuses to run without `RECEIVER_ADDRESS` in `.env`.
 
 ```ts
 import { createRemoteSigner } from "@petrik0982/agent-spend-guard";
@@ -158,7 +166,7 @@ docker compose run --rm --build live-remote   # agent container with NO key; als
 | Something is wrong, stop everything now | `guard.halt()` or create the kill-switch file | `HALTED` |
 | Someone edits the log afterwards | SHA-256 hash chain, `AuditLog.verifyFile(path)` | n/a |
 
-All of these are covered by tests (`npm test`, 127 tests, including 40 for the signer).
+All of these are covered by tests (`npm test`; the suite includes dedicated regression tests for every finding of the independent audit, see `test/hardening.test.ts`).
 
 ## Policy reference
 
@@ -166,7 +174,7 @@ All of these are covered by tests (`npm test`, 127 tests, including 40 for the s
 |---|---|---|
 | `assets[]` | allow-list: `network`, `asset`, `symbol`, `decimals`, `maxPerPayment`, `dailyBudget`, optional `totalBudget`, `approvalAbove` (atomic units; use `usdc("0.25")`) | required |
 | `schemes` | allowed x402 schemes | `["exact"]` |
-| `allowedHosts` / `blockedHosts` | exact host or `*.example.com` (subdomains only) | none |
+| `allowedHosts` / `blockedHosts` | exact host or `*.example.com` (subdomains only). A trailing dot (`evil.com.`) and letter case do not matter. `evil.com` alone does **not** cover `sub.evil.com`: list `["evil.com", "*.evil.com"]` for both. | none |
 | `allowedPayTo` / `blockedPayTo` | recipient addresses | none |
 | `approveNewPayees` | ask a human on the first payment to each recipient (SpendGuard only; the signer rejects it) | `false` |
 | `requireHttps`, `allowInsecureLocalhost` | plain http only for localhost, and only if enabled | `true`, `false` |
@@ -190,7 +198,7 @@ docker compose run --rm live          # real Base Sepolia check (needs .env with
 
 `live` starts a real x402 resource server (`@x402/express` + the public testnet facilitator), runs an agent with the guard and the real EVM scheme against it, and compares the agent's on-chain USDC balance with the guard's books. Put `AGENT_PRIVATE_KEY=0x...` (a throwaway testnet key, funded at https://faucet.circle.com) into `.env`; the file is git-ignored.
 
-Without Docker: Node 22.5+, `npm ci && npm test && npm run demo`.
+Without Docker: Node 22.13+, `npm ci && npm test && npm run demo`.
 
 ## Honest limits (v0.1)
 
@@ -198,7 +206,7 @@ Without Docker: Node 22.5+, `npm ci && npm test && npm run demo`.
 - **Not audited.** Treat as pre-1.0 security software. Review the code (about 800 lines in the core, about 1,350 with the signer service) before relying on it. Issues and reviews welcome.
 - **x402 v2, "exact" scheme.** Tested against a mock server speaking the real wire format, and live on Base Sepolia (public testnet facilitator, real USDC testnet transfers). Mainnet, Solana, the `upto` scheme and other facilitators are untested.
 - **Budgets are in token units, not dollars.** There is no price oracle. Use stablecoins.
-- **Uses `node:sqlite`**, which Node still marks experimental. The default `MemoryStore` has no such dependency.
+- **The durable store uses `node:sqlite`**, which Node still marks experimental. It lives in its own entry point (`@petrik0982/agent-spend-guard/sqlite`); importing the package root never loads it, and the default `MemoryStore` does not need it. Needs Node 22.13 or newer.
 - **The audit log is tamper-evident, not tamper-proof.** The chain is an unkeyed SHA-256: it catches edits and deleted lines, but whoever can write the file can recompute every hash, and a truncated tail is invisible. In-process, that writer is the agent itself. Ship entries off the box with `onAuditEvent` if that matters to you. Use one log file per process.
 - **The signer keeps the key in plain text in `.signer.env`.** The container itself is hardened (compiled code only, user `node`, read-only filesystem, no capabilities, memory and process limits), but a key in an env file is still a key on disk. Fine for a testnet throwaway key; for real money use a secrets manager or an HSM/KMS-backed signer. That is not built yet.
 - **The hardened signer image has not been run through an external container scan,** and on Linux hosts the bind-mounted `signer-data/` must be writable by uid 1000 (`chown -R 1000:1000 signer-data`).

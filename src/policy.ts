@@ -10,12 +10,72 @@ export interface ResolvedPolicy extends Required<Omit<GuardPolicy, "allowedHosts
   blockedPayTo?: string[];
 }
 
+/**
+ * The one spelling of a host that every comparison uses. Audit item P1.
+ *
+ * A fully qualified domain name may end in a dot ("evil.com."): DNS, browsers and fetch treat it as the same host,
+ * but the URL parser keeps the dot in `hostname`, so comparing raw strings lets one extra character walk past a
+ * block list. We lower-case, drop any number of trailing dots and drop the brackets around IPv6 literals. Always
+ * start from `new URL(...).hostname` (which already resolves percent-escapes, IDNA and full-width dots); never from
+ * a regex over the raw URL string.
+ */
+export function normalizeHost(h: string): string {
+  let x = h.trim().toLowerCase();
+  if (x.startsWith("[") && x.endsWith("]")) x = x.slice(1, -1);
+  return x.replace(/\.+$/, "");
+}
+
+/** Normalise a config pattern: "*.Example.com." keeps its "*." prefix and loses the case and the dot. */
+const normalizePattern = (s: string) => (s.startsWith("*.") ? "*." + normalizeHost(s.slice(2)) : normalizeHost(s));
+
+// Audit item P4. The accepted keys are listed once, here, and the compile-time checks below make the list fail to
+// build if someone adds a field to the type and forgets it. Unknown keys are errors because a misspelled
+// restriction ("allowedPayto") used to disable the rule silently.
+const POLICY_KEYS = [
+  "assets", "schemes", "allowedHosts", "blockedHosts", "allowedPayTo", "blockedPayTo", "requireHttps", "allowInsecureLocalhost",
+  "requireResourceHostMatch", "maxTimeoutSeconds", "maxPaymentsPerMinute", "duplicateWindowSeconds", "approveNewPayees",
+] as const satisfies readonly (keyof GuardPolicy)[];
+const ASSET_KEYS = [
+  "network", "asset", "symbol", "decimals", "maxPerPayment", "dailyBudget", "totalBudget", "approvalAbove",
+] as const satisfies readonly (keyof AssetRule)[];
+const _policyKeysComplete: Exclude<keyof GuardPolicy, (typeof POLICY_KEYS)[number]> extends never ? true : never = true;
+const _assetKeysComplete: Exclude<keyof AssetRule, (typeof ASSET_KEYS)[number]> extends never ? true : never = true;
+void _policyKeysComplete; void _assetKeysComplete;
+
+/** Edit distance, small inputs only: used to say "did you mean ...?". */
+function editDistance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) (d[0] as number[])[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const row = d[i] as number[], prev = d[i - 1] as number[];
+      row[j] = Math.min((prev[j] as number) + 1, (row[j - 1] as number) + 1, (prev[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+  }
+  return (d[a.length] as number[])[b.length] as number;
+}
+
+/**
+ * Throw if `obj` has a key outside `allowed`. The comparison for the suggestion ignores case, so "requireHTTPS" finds
+ * "requireHttps"; the threshold of 3 edits is generous on purpose, a wrong hint costs nothing and a missing one costs time.
+ */
+export function assertKnownKeys(obj: object, allowed: readonly string[], where: string): void {
+  for (const k of Object.keys(obj)) {
+    if (allowed.includes(k)) continue;
+    const best = allowed.map((a) => ({ a, d: editDistance(k.toLowerCase(), a.toLowerCase()) })).sort((x, y) => x.d - y.d)[0];
+    const hint = best && best.d <= 3 ? ` (did you mean "${best.a}"?)` : "";
+    throw new Error(`${where}: unknown key "${k}"${hint}. A misspelled restriction would be ignored silently, so unknown keys are refused.`);
+  }
+}
+
 /** Validate a policy and fill defaults. Throws on anything ambiguous: a guard that misreads its config must not start. */
 export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
   if (!p || !Array.isArray(p.assets) || p.assets.length === 0) {
     throw new Error("policy.assets must list at least one allowed asset");
   }
+  assertKnownKeys(p, POLICY_KEYS, "policy");
   for (const a of p.assets) {
+    assertKnownKeys(a, ASSET_KEYS, `policy asset ${a.symbol ?? "?"}`);
     for (const k of ["maxPerPayment", "dailyBudget"] as const) {
       if (parseAtomic(a[k]) === null) throw new Error(`policy asset ${a.symbol}: ${k} must be an atomic-unit integer string`);
     }
@@ -30,6 +90,7 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
     return x;
   };
   const lower = (l?: string[]) => (l ? l.map((s) => s.toLowerCase()) : undefined);
+  const hosts = (l?: string[]) => (l ? l.map(normalizePattern) : undefined);
   const out: ResolvedPolicy = {
     assets: p.assets.map((a) => ({ ...a, asset: a.asset.toLowerCase() })),
     schemes: p.schemes ?? ["exact"],
@@ -41,7 +102,7 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
     duplicateWindowSeconds: num(p.duplicateWindowSeconds, 3, "duplicateWindowSeconds", 0),
     approveNewPayees: p.approveNewPayees ?? false,
   } as ResolvedPolicy;
-  const ah = lower(p.allowedHosts), bh = lower(p.blockedHosts), ap = lower(p.allowedPayTo), bp = lower(p.blockedPayTo);
+  const ah = hosts(p.allowedHosts), bh = hosts(p.blockedHosts), ap = lower(p.allowedPayTo), bp = lower(p.blockedPayTo);
   if (ah) out.allowedHosts = ah;
   if (bh) out.blockedHosts = bh;
   if (ap) out.allowedPayTo = ap;
@@ -50,14 +111,19 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
   return out;
 }
 
-/** "api.example.com" matches itself; "*.example.com" matches subdomains but not example.com itself. */
+/**
+ * "api.example.com" matches itself; "*.example.com" matches subdomains but not example.com itself.
+ * A pattern without "*." never covers subdomains: block "evil.com" and "*.evil.com" together to cover both.
+ * Both sides are normalised, so a trailing dot or different case on either one makes no difference.
+ */
 export function hostMatches(host: string, pattern: string): boolean {
-  host = host.toLowerCase();
-  if (pattern.startsWith("*.")) {
-    const suffix = pattern.slice(1); // ".example.com"
-    return host.length > suffix.length && host.endsWith(suffix);
+  const h = normalizeHost(host);
+  const pat = normalizePattern(pattern);
+  if (pat.startsWith("*.")) {
+    const suffix = pat.slice(1); // ".example.com"
+    return h.length > suffix.length && h.endsWith(suffix);
   }
-  return host === pattern;
+  return h === pat;
 }
 
 export function findAssetRule(policy: ResolvedPolicy, network: string, asset: string): AssetRule | undefined {
@@ -74,7 +140,10 @@ export function parseHttpUrl(raw: string): URL | null {
   }
 }
 
-const isLocalHost = (h: string) => h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1";
+const isLocalHost = (raw: string) => {
+  const h = normalizeHost(raw);
+  return h === "localhost" || h === "127.0.0.1" || h === "::1";
+};
 
 export function recordCounts(r: SpendRecord, now: number): boolean {
   if (r.state === "settled") return true;
@@ -132,12 +201,12 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
     const local = policy.allowInsecureLocalhost && isLocalHost(subject.hostname);
     if (!local) return deny("INSECURE_URL", "payments over plain http are not allowed");
   }
-  const host = subject.hostname.toLowerCase();
+  const host = normalizeHost(subject.hostname);
   if (policy.blockedHosts?.some((p) => hostMatches(host, p))) return deny("HOST_BLOCKED", `host ${host} is blocked`);
   if (policy.allowedHosts && !policy.allowedHosts.some((p) => hostMatches(host, p))) {
     return deny("HOST_NOT_ALLOWED", `host ${host} is not on the allow-list`);
   }
-  if (policy.requireResourceHostMatch && claimed && requested && claimed.hostname.toLowerCase() !== host) {
+  if (policy.requireResourceHostMatch && claimed && requested && normalizeHost(claimed.hostname) !== host) {
     return deny("RESOURCE_HOST_MISMATCH", `server asked for payment on behalf of ${claimed.hostname}, but ${host} was requested`);
   }
 
