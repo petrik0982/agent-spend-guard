@@ -29,6 +29,7 @@ export class SqliteStore implements SpendStore {
     flagGet: StatementSync;
     flagSet: StatementSync;
     flagDel: StatementSync;
+    stale: StatementSync;
     totalGet: StatementSync;
     totalSet: StatementSync;
     payeeAdd: StatementSync;
@@ -136,6 +137,7 @@ export class SqliteStore implements SpendStore {
         "INSERT INTO spends (id, created_at, expires_at, state, network, asset, amount, pay_to, scheme, host, url, tx_hash, nonce, payer, valid_until) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       ),
       update: p("UPDATE spends SET state=?, tx_hash=?, amount=?, expires_at=?, nonce=?, payer=?, valid_until=? WHERE id=?"),
+      stale: p("SELECT * FROM spends WHERE state IN ('signed','disputed') AND created_at <= ?"),
       totalGet: p("SELECT amount FROM totals WHERE network=? AND asset=?"),
       totalSet: p(
         "INSERT INTO totals(network, asset, amount) VALUES (?,?,?) ON CONFLICT(network, asset) DO UPDATE SET amount=excluded.amount",
@@ -229,6 +231,24 @@ export class SqliteStore implements SpendStore {
         const n = { ...cur, ...p };
         this.q.update.run(n.state, n.txHash ?? null, n.amount, n.expiresAt, n.nonce ?? null, n.payer ?? null, n.validUntil ?? null, id);
         if (cur.state !== "settled" && n.state === "settled") settle(n);
+      },
+      presumeSpent: (cutoffMs) => {
+        const stale = this.q.stale.all(cutoffMs) as Array<Record<string, unknown>>;
+        for (const row of stale) {
+          const rec = this.row(row);
+          this.q.update.run(
+            "settled",
+            rec.txHash ?? null,
+            rec.amount,
+            rec.expiresAt,
+            rec.nonce ?? null,
+            rec.payer ?? null,
+            rec.validUntil ?? null,
+            rec.id,
+          );
+          settle({ ...rec, state: "settled" });
+        }
+        return stale.length;
       },
       settledTotal: (network, asset) => {
         const r = this.q.totalGet.get(network, asset.toLowerCase()) as { amount: string } | undefined;

@@ -22,9 +22,12 @@ What this project does **not** protect against. If one of these matters to you, 
 - **We cannot see the chain.** A signed authorization may be settled any time before it expires, so the signer counts every
   signature as spent for 24 h and the guard counts an unconfirmed payment for 24 h too. This can
   under-use the budget; it never over-uses it.
-- **We do not read the chain.** The receipt is written by the resource server, which holds the signed authorization and
-  can submit it itself, so the guard ignores what it says about the amount or the outcome: a signed payment counts in full
-  until the authorization expires. The price is that a payment we cannot confirm holds its budget for 24 h, like every signature in the signer.
+- **We read the chain only if you give the guard a `chainVerifier`.** The receipt is written by the resource server, which
+  holds the signed authorization and can submit it itself, so the guard ignores what it says about the amount or the outcome:
+  an unconfirmed signature counts in full for 24 h, like every signature in the signer. With a verifier, `guard.reconcile()`
+  asks the token contract (`authorizationState`) and either settles the record (used) or gives the budget back (unused, and
+  only after `validBefore` plus a grace period). An RPC that fails or lags answers "unknown", which releases nothing. A
+  signature nobody resolved after 24 h is presumed spent and stays in the lifetime totals. The verifier is only as honest as your RPC node.
 
 ## Not built yet
 

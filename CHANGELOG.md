@@ -5,6 +5,10 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 
 ## [Unreleased]
 
+### Added
+- `chainVerifier` option and `guard.reconcile()`: ask the token contract whether a signature was spent; settle it if so, give the budget back only for "unused" after `validBefore` + grace. `viemChainVerifier` adapts a viem public client without importing viem. Nonce, payer and `validBefore` are stored with each signature.
+- A signature that nobody resolved is presumed spent after 24 h so it stays in the lifetime budget. A late receipt with a known nonce is matched for as long as its record counts.
+
 ### Changed (store schema v2)
 - SQLite schema is now version 2. Running totals (settled amount per network and asset, set of paid recipients) make the lifetime budget and the "new recipient" rule independent of history length; the decision reads only the last 24 h of rows. Old files upgrade in place and the totals are computed from their settled rows. `prune()` no longer loses the lifetime memory.
 - Records carry `nonce`, `payer`, `validUntil` (needed by the coming chain check). A file written by v2 is refused by older versions, by design.

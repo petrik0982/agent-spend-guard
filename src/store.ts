@@ -14,6 +14,11 @@ export interface StoreTx {
    * lifetime budget does not have to read the whole history on every payment, and so that old rows can be pruned.
    */
   settledTotal(network: string, asset: string): bigint;
+  /**
+   * Presume spent every signature (state signed or disputed) created at or before `cutoffMs` that nobody resolved: it leaves
+   * the 24 h window, and a signature that was possibly spent must not simply vanish from the lifetime books. Returns how many.
+   */
+  presumeSpent(cutoffMs: number): number;
   /** True once any payment to this recipient has settled, however long ago. */
   isKnownPayee(payTo: string): boolean;
 }
@@ -49,6 +54,17 @@ export class MemoryStore implements SpendStore {
         const was = r.state;
         Object.assign(r, patch);
         if (was !== "settled" && r.state === "settled") this.settle(r); // counted once, at the moment it becomes settled
+      },
+      presumeSpent: (cutoffMs) => {
+        let n = 0;
+        for (const r of this.rows.values()) {
+          if ((r.state === "signed" || r.state === "disputed") && r.createdAt <= cutoffMs) {
+            r.state = "settled";
+            this.settle(r);
+            n++;
+          }
+        }
+        return n;
       },
       settledTotal: (network, asset) => this.totals.get(`${network}|${asset.toLowerCase()}`) ?? 0n,
       isKnownPayee: (payTo) => this.payees.has(payTo.toLowerCase()),

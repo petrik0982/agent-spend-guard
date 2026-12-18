@@ -101,6 +101,24 @@ describe.each(stores)("%s running totals", (_n, make) => {
     // MemoryStore has no rollback (it never throws mid-transaction in the guard); only the SQLite store promises it
     if (s instanceof SqliteStore) expect(s.atomically((tx) => tx.settledTotal(BASE_SEPOLIA, A1))).toBe(0n);
   });
+  it("presumeSpent settles old signed/disputed rows once, leaves young and other states, and updates the totals", () => {
+    const s = make();
+    s.atomically((tx) => {
+      tx.insert(rec("p-old-signed", { state: "signed", amount: "10", createdAt: NOW - 2 * DAY }));
+      tx.insert(rec("p-old-disputed", { state: "disputed", amount: "20", createdAt: NOW - 2 * DAY, payTo: "0xnew" }));
+      tx.insert(rec("p-old-failed", { state: "failed", amount: "40", createdAt: NOW - 2 * DAY }));
+      tx.insert(rec("p-old-reserved", { state: "reserved", amount: "80", createdAt: NOW - 2 * DAY }));
+      tx.insert(rec("p-young", { state: "signed", amount: "160", createdAt: NOW - 1000 }));
+      expect(tx.presumeSpent(NOW - DAY)).toBe(2);
+      expect(tx.presumeSpent(NOW - DAY)).toBe(0); // idempotent
+      expect(tx.settledTotal(BASE_SEPOLIA, A1)).toBe(30n);
+      expect(tx.isKnownPayee("0xnew")).toBe(true);
+      expect(tx.get("p-old-signed")!.state).toBe("settled");
+      expect(tx.get("p-old-failed")!.state).toBe("failed");
+      expect(tx.get("p-old-reserved")!.state).toBe("reserved");
+      expect(tx.get("p-young")!.state).toBe("signed");
+    });
+  });
   it("huge amounts (uint256-sized) are summed exactly", () => {
     const s = make();
     const big = (2n ** 255n).toString();
