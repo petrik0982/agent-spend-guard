@@ -27,9 +27,16 @@ What this project does **not** protect against. If one of these matters to you, 
 
 ## Not built yet
 
-- **TLS and client certificates for the signer.** It speaks plain HTTP; bind it to a private network or put a TLS proxy in front.
-- **Key protection.** The signer reads its key from an environment variable or a file; there is no KMS/HSM support.
-  The container is hardened, but a key on disk is a key on disk. Do not use a mainnet key.
+- **A KMS/HSM adapter.** The signer accepts any account that reports an address and signs EIP-712 data
+  (`keyProtection: "external"`), but no adapter for AWS KMS, Google Cloud KMS, Azure Key Vault or a hardware module is
+  written or tested here; that is weeks of work against a real service, and an untested adapter would be worse than none.
+  Until one exists the signer reads its key from an environment variable or a file, and refuses to serve a main network
+  with it unless the operator acknowledges the risk by name. The container is hardened, but a key on disk is a key on
+  disk. Do not use a mainnet key.
+- **TLS has no certificate management.** The signer can serve HTTPS and demand client certificates, but it does not
+  reload certificates without a restart, check revocation lists, or pin the client certificate to an agent (any
+  certificate from the trusted CA plus a valid token works). It was tested with throw-away certificates, not against a
+  production PKI. Without `tls` it speaks plain HTTP: keep that on loopback or a private network.
 - **Audit log integrity.** Without `auditKey` the chain is plain SHA-256: it detects edits and deleted lines, not a
   rewrite of the whole file (measured in `test/audit-keyed.test.ts`). With `auditKey` (HMAC-SHA-256, at least 32 bytes) a
   rewrite needs the key. The key protects against someone who can change the file but cannot read the process

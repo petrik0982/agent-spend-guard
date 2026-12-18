@@ -47,3 +47,10 @@ the agent sees; the signer returns it in the JSON body and writes `sign_denied`.
 
 `OPTION_REMOVED_BY_POLICY` appears in `docs/ATTACKS.md`. It is not a refusal code: it counts payment *options* that
 the policy filtered out of the 402 before the client chose one (audit event `options_filtered`).
+
+## Signer start-up refusals
+
+| Message starts with | Cause | What to do |
+|---|---|---|
+| `refusing to start: a key kept in a file or an environment variable (plaintext) may only serve test networks` | an agent's policy lists a network that is not a known testnet (unknown chain ids count as main networks) | use a testnet; or an `external` (KMS/HSM) account; or, for a small hot wallet you accept to lose, `acknowledgePlaintextKeyOnMainnet` / `--i-accept-plaintext-key-on-mainnet` |
+| `cannot read the TLS files` | `config.tls` names a file that is missing or unreadable | fix the path or the permissions (`chmod 600` the key) |
