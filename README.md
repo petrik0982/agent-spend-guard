@@ -200,7 +200,8 @@ Without Docker: Node 22.5+, `npm ci && npm test && npm run demo`.
 - **Budgets are in token units, not dollars.** There is no price oracle. Use stablecoins.
 - **Uses `node:sqlite`**, which Node still marks experimental. The default `MemoryStore` has no such dependency.
 - **The audit log is tamper-evident, not tamper-proof.** The chain is an unkeyed SHA-256: it catches edits and deleted lines, but whoever can write the file can recompute every hash, and a truncated tail is invisible. In-process, that writer is the agent itself. Ship entries off the box with `onAuditEvent` if that matters to you. Use one log file per process.
-- **The signer container runs as root and keeps the key in plain text in `.signer.env`.** Fine for a testnet throwaway key, not for mainnet money. Harden it (non-root user, secrets manager, built image instead of `tsx`) before any real use.
+- **The signer keeps the key in plain text in `.signer.env`.** The container itself is hardened (compiled code only, user `node`, read-only filesystem, no capabilities, memory and process limits), but a key in an env file is still a key on disk. Fine for a testnet throwaway key; for real money use a secrets manager or an HSM/KMS-backed signer. That is not built yet.
+- **The hardened signer image has not been run through an external container scan,** and on Linux hosts the bind-mounted `signer-data/` must be writable by uid 1000 (`chown -R 1000:1000 signer-data`).
 - **The loop check is a 3-second window.** A slow loop is caught by the rate limit and the daily budget, not by `DUPLICATE`.
 - A payment that was signed but whose outcome is unknown is counted as spent until its authorization expires. This is deliberately conservative and can briefly under-use the budget.
 
