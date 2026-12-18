@@ -52,7 +52,7 @@ Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to
 | 20 | Payment succeeds but no receipt arrives | counted until validity plus grace expires | T5; "no-receipt" test | the budget may be under-used for a while |
 | 21 | Audit log edited afterwards | SHA-256 hash chain | `audit.test.ts`; swap and duplicate pins | whole-file rewrite and tail truncation are undetected (unkeyed chain). **OPEN** |
 | 22 | Two writers corrupt the log | re-sync before append | `audit.test.ts` | the window between size check and write is a race. **OPEN** |
-| 23 | Audit file cannot be written (disk full, permissions) | not specified | none | behaviour mid-payment is untested. **OPEN** |
+| 23 | Audit file cannot be written (disk full, permissions) | write-ahead: no signature without a log entry; after a signature, keep the result and halt | `audit-failure.test.ts` (7 mutants of the behaviour all killed) | halted until `resume()`; a real full disk was not simulated |
 | 24 | Redirect after payment forwards the payment header to another origin | the paid retry is redirected by hand, only within origins the guard judged; else `redirect_blocked` | `redirect.test.ts` (red before the fix, confirmed by reverting) | only through `guard.fetch()`; content of a cross-origin redirect is not delivered |
 | 25 | Network attacker reads or alters guard-to-signer traffic | none built in; deploy on a private network | none | plain HTTP carries the bearer token. **OPEN** |
 | 26 | Host with the signer is compromised | container hardening only | none | the key is in an env file. Out of scope; **OPEN** for mainnet |

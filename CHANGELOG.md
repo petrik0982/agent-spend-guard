@@ -18,6 +18,8 @@ someone else's unrelated project.
 
 ### Fixed
 
+- **P9 (part 1):** an audit log that cannot be written no longer produces undefined behaviour. The signer writes `sign_authorized` before it signs (new event; `signed` is now the confirmation). Before a signature: refuse with `AUDIT_UNAVAILABLE`. After one: keep the result, keep counting it, halt, call `onAuditFailure`. `AuditLog.append` throws `AuditWriteError` and refuses to append after a torn last line. BREAKING for log consumers: new event `sign_authorized`, and a guard or signer may now halt itself.
+
 - **P11 (confirmed, then fixed):** a redirect answering the paid request sent the signed `PAYMENT-SIGNATURE` header to the other origin. It is now followed only within the origins the guard evaluated; otherwise the 3xx is returned and `redirect_blocked` is logged.
 
 - Opening one SQLite file from many processes at once failed with "database is locked" (found by the Node 22.13 CI job).

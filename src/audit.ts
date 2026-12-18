@@ -14,6 +14,11 @@ function canonical(v: unknown): string {
 
 const hashOf = (e: Omit<AuditEntry, "hash">) => createHash("sha256").update(canonical(e)).digest("hex");
 
+/** The log could not be written (full disk, missing directory, permissions) or its last line is damaged. */
+export class AuditWriteError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) { super(message, options); this.name = "AuditWriteError"; }
+}
+
 export interface AuditOptions {
   /** JSON-lines file. Omit to keep the log in memory only. */
   path?: string;
@@ -52,16 +57,34 @@ export class AuditLog {
     const size = statSync(path).size;
     if (size === this.size) return;
     const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
-    const last = lines.length ? (JSON.parse(lines[lines.length - 1] as string) as AuditEntry) : undefined;
+    let last: AuditEntry | undefined;
+    try {
+      last = lines.length ? (JSON.parse(lines[lines.length - 1] as string) as AuditEntry) : undefined;
+    } catch (cause) {
+      // A write that was cut short (power loss, disk full) leaves half a line. Appending after it would hide the damage
+      // inside the chain, so stop and let a human look at the file.
+      throw new AuditWriteError(`audit log ${path} ends in a damaged line; repair or move the file before continuing`, { cause });
+    }
     if (last && last.seq >= this.seq) { this.seq = last.seq; this.prev = last.hash; }
   }
+  /**
+   * Add one entry. Throws AuditWriteError if it could not be stored; in that case nothing is remembered in memory
+   * either, so the chain in memory and the chain on disk never disagree about what was written.
+   */
   append(event: string, data: Record<string, unknown> = {}): AuditEntry {
-    this.resyncFromFile();
-    const base = { seq: this.seq + 1, ts: new Date((this.opts.now ?? Date.now)()).toISOString(), event, data, prevHash: this.prev };
-    const entry: AuditEntry = { ...base, hash: hashOf(base) };
-    if (this.opts.path) {
-      appendFileSync(this.opts.path, JSON.stringify(entry) + "\n", { mode: 0o600 });
-      this.size = statSync(this.opts.path).size;
+    let entry: AuditEntry;
+    try {
+      this.resyncFromFile();
+      const base = { seq: this.seq + 1, ts: new Date((this.opts.now ?? Date.now)()).toISOString(), event, data, prevHash: this.prev };
+      entry = { ...base, hash: hashOf(base) };
+      if (this.opts.path) {
+        appendFileSync(this.opts.path, JSON.stringify(entry) + "\n", { mode: 0o600 });
+        this.size = statSync(this.opts.path).size;
+      }
+    } catch (e) {
+      this.size = -1; // whatever happened to the file, look at it again before the next attempt
+      if (e instanceof AuditWriteError) throw e;
+      throw new AuditWriteError(`audit log could not be written: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     this.seq = entry.seq;
     this.prev = entry.hash;

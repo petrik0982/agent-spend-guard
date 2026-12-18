@@ -44,6 +44,8 @@ export interface SignerOptions {
   store?: SpendStore;
   auditPath?: string;
   onAuditEvent?: AuditOptions["onEvent"];
+  /** Called when the audit log cannot be written after a signature was made. The signer then halts. Default: console.error. */
+  onAuditFailure?: (error: Error) => void;
   killSwitchFile?: string;
   now?: () => number;
   /** How far in the future validAfter may be (seconds). Default 60. */
@@ -145,7 +147,8 @@ export class SignerService {
       return await this.signInner(agentId, raw);
     } catch (e) {
       if (e instanceof SignerDenied) {
-        this.audit.append("sign_denied", { agent: agentId, code: e.code, message: e.message.slice(0, 200) });
+        // A refusal stays a refusal even if it cannot be written down.
+        try { this.audit.append("sign_denied", { agent: agentId, code: e.code, message: e.message.slice(0, 200) }); } catch { /* see above */ }
       }
       throw e;
     }
@@ -189,14 +192,33 @@ export class SignerService {
     });
     if (outcome) throw new SignerDenied(outcome.code, outcome.message);
 
+    const detail = { agent: agentId, nonce: p.nonce, to: p.to, asset: p.asset, network: p.network, amount: input.amount, validBefore: p.validBefore.toString() };
+    // Write-ahead: the intent is on disk before the key is used. If it cannot be written nothing is signed, so the
+    // reservation made above is given back.
     try {
-      const signature = await this.opts.account.signTypedData(p.typedData);
-      this.audit.append("signed", { agent: agentId, nonce: p.nonce, to: p.to, asset: p.asset, network: p.network, amount: input.amount, validBefore: p.validBefore.toString() });
-      return signature;
+      this.audit.append("sign_authorized", detail);
+    } catch {
+      this.store.atomically((tx) => tx.update(p.nonce, { state: "failed" }));
+      throw new SignerDenied("AUDIT_UNAVAILABLE", "the audit log cannot be written, so nothing is signed", 503);
+    }
+
+    let signature: `0x${string}`;
+    try {
+      signature = await this.opts.account.signTypedData(p.typedData);
     } catch (e) {
       this.store.atomically((tx) => tx.update(p.nonce, { state: "failed" }));
-      this.audit.append("sign_error", { agent: agentId, nonce: p.nonce, error: e instanceof Error ? e.message.slice(0, 200) : "unknown" });
+      try { this.audit.append("sign_error", { agent: agentId, nonce: p.nonce, error: e instanceof Error ? e.message.slice(0, 200) : "unknown" }); } catch { /* the denial below is what matters */ }
       throw new SignerDenied("SIGN_ERROR", "signing failed", 500);
     }
+    // The signature exists and is counted against the budget. Failing to log the confirmation must not discard it
+    // (the caller would never learn what was signed), but nothing more is signed until a human has looked.
+    try {
+      this.audit.append("signed", detail);
+    } catch (e) {
+      const err = e instanceof Error ? e : new Error(String(e));
+      this.store.setFlag("halted", `audit log unwritable (${err.message.slice(0, 120)}); resume after fixing it`);
+      try { (this.opts.onAuditFailure ?? ((x) => console.error(`signer: ${x.message}`)))(err); } catch { /* keep going */ }
+    }
+    return signature;
   }
 }

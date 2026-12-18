@@ -71,7 +71,7 @@ Any change that breaks one of these is rejected.
 |---|---|---|
 | signing throws (dead remote signer) | reservation released, `payment_failed_before_signing` | yes (T4) |
 | the process dies between reserve and signature | by design the reservation stays counted until its expiry (SQLite store); a crash test does not exist | **no** |
-| the audit file cannot be written | an exception is raised inside a hook; what the SDK and the books do next is not specified or tested | **no** |
+| the audit file cannot be written | before signing: refused with `AUDIT_UNAVAILABLE`, reservation released. After signing: result kept, spend counted, guard/signer halted, `onAuditFailure` called | yes (`audit-failure.test.ts`) |
 | the database is busy | up to 5 s wait, then an error | open-time yes; in use partly |
 | the signer is down | the agent's payments fail and nothing is signed (same path as above) | via T4 |
 | the clock jumps | records use the injected clock in tests; real clock jumps are not simulated | **no** |

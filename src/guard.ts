@@ -18,6 +18,11 @@ export interface GuardOptions {
   /** Where to write the tamper-evident audit log (JSON lines). Omit for memory only. */
   auditPath?: string;
   onAuditEvent?: AuditOptions["onEvent"];
+  /**
+   * Called when the audit log cannot be written after money has already been committed (a signature exists). The guard
+   * keeps the payment's result, halts all further payments and calls this once per failure. Default: console.error.
+   */
+  onAuditFailure?: (error: Error) => void;
   /** Called when a payment needs a human. Return true to allow. With no approver, such payments are denied. */
   approver?: (req: ApprovalRequest) => Promise<boolean> | boolean;
   approvalTimeoutMs?: number;
@@ -203,9 +208,9 @@ export class SpendGuard {
         decision = { action: "deny", code: "NEEDS_APPROVAL_NO_APPROVER", message: `${decision.reason}, and no approver is configured` };
       } else {
         const req: ApprovalRequest = { id: randomUUID(), reason: decision.reason, url, host: view.host, payTo: r.payTo, network: r.network, asset: r.asset, symbol, amount: r.amount, display };
-        this.audit.append("approval_requested", { id: req.id, ...view, reason: req.reason });
+        if (!this.tryAudit("approval_requested", { id: req.id, ...view, reason: req.reason })) return this.auditUnavailable();
         const verdict = await this.askApprover(req);
-        this.audit.append("approval_" + verdict, { id: req.id });
+        if (!this.tryAudit("approval_" + verdict, { id: req.id })) return this.auditUnavailable();
         if (verdict === "granted") { approved = true; decision = this.decide(input, true); }
         else decision = { action: "deny", code: verdict === "timeout" ? "APPROVAL_TIMEOUT" : "APPROVAL_DENIED", message: `human approval ${verdict}` };
       }
@@ -214,7 +219,7 @@ export class SpendGuard {
     if (decision.action !== "allow") {
       const code = decision.action === "deny" ? decision.code : "UNKNOWN";
       const message = decision.action === "deny" ? decision.message : "not allowed";
-      this.audit.append("payment_denied", { ...view, code, message });
+      this.tryAudit("payment_denied", { ...view, code, message }); // it is a denial whether or not it can be written down
       return { abort: true, reason: `Payment blocked by spend guard [${code}]: ${message}` };
     }
 
@@ -234,12 +239,39 @@ export class SpendGuard {
       return d;
     });
     if (reserved.action === "deny") {
-      this.audit.append("payment_denied", { ...view, code: reserved.code, message: reserved.message });
+      this.tryAudit("payment_denied", { ...view, code: reserved.code, message: reserved.message });
       return { abort: true, reason: `Payment blocked by spend guard [${reserved.code}]: ${reserved.message}` };
     }
     const k = this.key(url, r);
     this.pending.set(k, [...(this.pending.get(k) ?? []), id]);
-    this.audit.append("payment_reserved", { id, ...view });
+    // Write-ahead rule: no signature without a record that it was about to be made. If the record cannot be
+    // written, give the reservation back (nothing is signed yet) and refuse.
+    if (!this.tryAudit("payment_reserved", { id, ...view })) {
+      this.take(url, r);
+      this.store.atomically((tx) => tx.update(id, { state: "failed" }));
+      return this.auditUnavailable();
+    }
+  }
+
+  /** Append, and report whether it worked. Used where the answer is "no" in either case (a denial) or is handled by the caller. */
+  private tryAudit(event: string, data: Record<string, unknown>): boolean {
+    try { this.audit.append(event, data); return true; } catch { return false; }
+  }
+
+  private auditUnavailable() {
+    return { abort: true as const, reason: "Payment blocked by spend guard [AUDIT_UNAVAILABLE]: the audit log cannot be written, so no payment is signed" };
+  }
+
+  /**
+   * Append after money has moved or a signature exists. The result of that payment must not be thrown away because of
+   * the log, but nothing further may be paid until a human has looked: halt and tell the operator.
+   */
+  private auditAfterMoney(event: string, data: Record<string, unknown>): void {
+    try { this.audit.append(event, data); } catch (e) {
+      const err = e instanceof Error ? e : new Error(String(e));
+      this.store.setFlag("halted", `audit log unwritable (${err.message.slice(0, 120)}); resume() after fixing it`);
+      try { (this.opts.onAuditFailure ?? ((x) => console.error(`spend-guard: ${x.message}`)))(err); } catch { /* a broken handler must not hide the payment result */ }
+    }
   }
 
   private afterSigned(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
@@ -248,14 +280,14 @@ export class SpendGuard {
     if (!id) return;
     this.signedIds.add(id);
     this.store.atomically((tx) => tx.update(id, { state: "signed" }));
-    this.audit.append("payment_signed", { id });
+    this.auditAfterMoney("payment_signed", { id });
   }
 
   private release(url: string, r: { network: string; asset: string; amount: string; payTo: string }, error: string) {
     const id = this.take(url, r);
     if (!id) return;
     this.store.atomically((tx) => tx.update(id, { state: "failed" }));
-    this.audit.append("payment_failed_before_signing", { id, error: error.slice(0, 200) });
+    this.auditAfterMoney("payment_failed_before_signing", { id, error: error.slice(0, 200) });
   }
 
   private afterResponse(url: string, r: { network: string; asset: string; amount: string; payTo: string }, settle: { success: boolean; transaction: string; amount?: string; errorReason?: string } | undefined, error: Error | undefined) {
@@ -266,13 +298,13 @@ export class SpendGuard {
       // Never record more than we reserved; the facilitator cannot talk the guard into a bigger number.
       if (settle.amount && /^[0-9]+$/.test(settle.amount) && BigInt(settle.amount) <= BigInt(r.amount)) patch.amount = settle.amount;
       this.store.atomically((tx) => tx.update(id, patch));
-      this.audit.append("payment_settled", { id, tx: settle.transaction, amount: patch.amount ?? r.amount });
+      this.auditAfterMoney("payment_settled", { id, tx: settle.transaction, amount: patch.amount ?? r.amount });
     } else if (settle && !settle.success) {
       this.store.atomically((tx) => tx.update(id, { state: "failed" }));
-      this.audit.append("payment_settlement_failed", { id, reason: settle.errorReason ?? "unknown" });
+      this.auditAfterMoney("payment_settlement_failed", { id, reason: settle.errorReason ?? "unknown" });
     } else {
       // Fail closed: the signed authorization may still be spendable until it expires, so it keeps counting.
-      this.audit.append("payment_unconfirmed", { id, error: error?.message.slice(0, 200) ?? "no settlement receipt" });
+      this.auditAfterMoney("payment_unconfirmed", { id, error: error?.message.slice(0, 200) ?? "no settlement receipt" });
     }
   }
 

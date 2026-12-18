@@ -7,6 +7,7 @@ the agent sees; the signer returns it in the JSON body and writes `sign_denied`.
 
 | Code | Meaning | What to do |
 |---|---|---|
+| `AUDIT_UNAVAILABLE` | the audit log cannot be written, so nothing is signed (guard: payment refused; signer: HTTP 503) | fix disk, directory or permissions; the next attempt works by itself |
 | `HALTED` | the kill switch is on (`halt()`, the stop file, or the signer's admin route) | find out why; `resume()` only when sure |
 | `SCHEME_NOT_ALLOWED` | the server asked for a payment scheme outside `schemes` | usually a server change; do not widen without reading the scheme |
 | `ASSET_NOT_ALLOWED` | token or network is not listed in `assets` | add it only if you mean to pay in it |
@@ -34,6 +35,7 @@ the agent sees; the signer returns it in the JSON body and writes `sign_denied`.
 | `FROM_MISMATCH` | 403 | the authorization is not from the signer's own address |
 | `EXPIRED` / `VALID_AFTER_FUTURE` | 403 | `validBefore` already passed / `validAfter` too far ahead |
 | `UNKNOWN_AGENT` | 401 | token is valid but the agent has no policy (should not happen) |
+| `AUDIT_UNAVAILABLE` | 503 | the signer could not write its intent to the audit log first, so it did not sign |
 | `SIGN_ERROR` | 500 | signing itself failed; written to the audit log |
 | `UNAUTHORIZED` | 401 | missing or wrong token |
 | `FORBIDDEN` | 403 | right token, wrong route (an agent token on an admin route or the reverse) |
