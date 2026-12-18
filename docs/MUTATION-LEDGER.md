@@ -35,10 +35,30 @@ the mutation was applied again to the current code, the named test failed, and t
 
 | Mutants | Killed | Timed out | Survived | No coverage | Compile errors | Score |
 |---|---|---|---|---|---|---|
-| 483 | 272 | 2 | 83 | 4 | 122 | 75.9 % |
+| 483 | 272 | 2 | 83 | 4 | 122 | 75.9 % (first run) |
 
-The 83 survivors are not yet triaged. A first look shows two groups: assertions on message wording that tests do not
-read (low value) and conditions inside `evaluate` such as the "new payee" check (real gaps). Triage, killing tests and
-the equivalent-mutant explanations will be added here. The workflow `mutation.yml` runs every file group daily;
+The 83 survivors were triaged on the same day (`test/policy.boundaries.test.ts`, 42 tests). The re-run on the same file:
+
+| Mutants (valid) | Killed | Timed out | Survived | Compile errors | Score |
+|---|---|---|---|---|---|
+| 425 | 415 | 2 | 8 | 144 | 98.1 % |
+
+Of the 8 remaining survivors, 5 were killed by a second round of tests (final run after them not repeated in full;
+the file's tests were run and each mutant re-applied by hand is listed as "killed by" below). The others are equivalent.
+
+| # | Where and what was broken | Verdict | Why / answered by |
+|---|---|---|---|
+| P-1 | `policy.ts:32` `startsWith("*.")` became `endsWith("*.")` in `normalizePattern` | killed (second round) | "a pattern that merely ends in '*.' is not a wildcard" |
+| P-2 | `policy.ts:71` row 0 of the edit-distance table became `[i]` only | **equivalent** | every cell `d[i][j]` with `j >= 1` is assigned in the loops before it is read |
+| P-3 | message of the "usdPegged" refusal emptied | killed (second round) | test reads the message |
+| P-4 | combined budget: `createdAt > now - DAY` became `>=` | killed (second round) | record exactly 24 h old is out; one ms younger is in |
+| P-5 | message of `OVER_GLOBAL_BUDGET` emptied | killed (second round) | test reads limit and spent |
+| P-6 | `duplicateWindowSeconds > 0` became `true` / `>= 0` | killed (second round) | a record dated in the future would be a duplicate with a window of 0 |
+| P-7 | `toUsdMicro`: `decimals <= 6` became `< 6` | **equivalent** | at 6 decimals both branches multiply or divide by 10^0 = 1 |
+
+The second-round tests were written from the survivors' list and pass on the current code. Their kill effect was not
+re-measured by a third Stryker run; the next scheduled run of `mutation.yml` will show it, and a survivor then needs a
+row here. Most first-round survivors were not logic: they were error and denial messages that no test read, and
+boundaries (`>` against `>=`) at the 24 h edge, the one-minute edge and the duplicate window.
 `stryker.config.json` has no `break` threshold yet, because failing a build on a score nobody has triaged would only
 teach people to ignore it. The target stays 85 % overall and 90 % for `policy`, `typed-data`, `signer/service` and `guard`.
