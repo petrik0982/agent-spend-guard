@@ -75,6 +75,12 @@ Both steps matter. `attach` enforces the rules; `guard.fetch` tells the guard wh
 
 Everything is denied unless the policy says otherwise: unknown asset, unknown network, no approver for an approval-gated payment, malformed amount, and so on.
 
+## Verified on Base Sepolia
+
+`docker compose run --rm live` and `live-remote` run 7 checks (11 with the signer) against a real x402 server and the public testnet facilitator: payment delivered, loop blocked, approval gate, burst of 15 calls producing no extra payments, on-chain spend equal to the guard's own books, audit chain valid. In remote-signer mode the agent process holds no private key, and four stolen-token attacks (Permit, foreign payee, over-cap amount, request flood) are refused by the signer.
+
+Example transactions (testnet): [0xe07b0779...](https://sepolia.basescan.org/tx/0xe07b07996ac4ed75a59fcf00669f21cc07f9bb625dbf4ad3b7bd029f03011268), [0xbd292722...](https://sepolia.basescan.org/tx/0xbd292722c892fff73865bec87fc6292e857488681637942f544c032cfc9dfabb) (remote-signer run).
+
 ## Signer service: keep the key away from the agent
 
 The guard runs in the agent's process, so an attacker who takes over that process can read the key. The signer fixes that: **the private key lives in a separate process (or container), and the agent only gets a URL and a token.**
@@ -180,7 +186,7 @@ Without Docker: Node 22.5+, `npm ci && npm test && npm run demo`.
 
 - **The guard alone runs in the agent's process.** It protects against bugs, loops, prompt injection and hostile servers, but not against an attacker who controls that process: they can read the key. Use the signer service above so the key is never in the agent. The signer itself must still be protected (private network, its own host or container, file permissions on `.signer.env`); someone who takes over the signer host has the key.
 - **Not audited.** Treat as pre-1.0 security software. Review the code (about 800 lines in `src/`) before relying on it. Issues and reviews welcome.
-- **x402 v2, "exact" scheme.** Tested end-to-end against a mock server speaking the real wire format using the official client. `examples/base-sepolia.ts` wires the real EVM scheme on Base Sepolia and is type-checked but has **not yet been run against a live facilitator**.
+- **x402 v2, "exact" scheme.** Tested against a mock server speaking the real wire format, and live on Base Sepolia (public testnet facilitator, real USDC testnet transfers). Mainnet, Solana, the `upto` scheme and other facilitators are untested.
 - **Budgets are in token units, not dollars.** There is no price oracle. Use stablecoins.
 - **Uses `node:sqlite`**, which Node still marks experimental. The default `MemoryStore` has no such dependency.
 - **A hash chain detects edits and deleted lines, not a truncated tail.** Ship entries off the box with `onAuditEvent` if that matters to you.
