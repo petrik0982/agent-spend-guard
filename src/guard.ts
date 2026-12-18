@@ -38,6 +38,8 @@ export interface GuardOptions {
   allowAnyPayee?: boolean;
   /** Secret (at least 32 bytes) that turns the audit chain into an HMAC chain; see AuditOptions.key. */
   auditKey?: AuditOptions["key"];
+  /** Rotate the audit file at this size (bytes, at least 4096); see AuditOptions.maxBytes. */
+  auditMaxBytes?: number;
   /**
    * Called when the audit log cannot be written after money has already been committed (a signature exists). The guard
    * keeps the payment's result, halts all further payments and calls this once per failure. Default: console.error.
@@ -93,6 +95,7 @@ export class SpendGuard {
     if (opts.auditPath) ao.path = opts.auditPath;
     if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
     if (opts.auditKey !== undefined) ao.key = opts.auditKey;
+    if (opts.auditMaxBytes !== undefined) ao.maxBytes = opts.auditMaxBytes;
     this.audit = new AuditLog(ao);
     this.audit.append("guard_started", {
       assets: this.policy.assets.map((a) => `${a.symbol}@${a.network}`),

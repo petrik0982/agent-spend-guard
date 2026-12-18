@@ -72,4 +72,9 @@ describe("auditKeyEnv", () => {
   it.each(["my key", "abc-def", "x".repeat(40) + "=", "1ABC"])("rejects %j: it must be a NAME, so a pasted secret is refused", (bad) => {
     expect(() => parse({ auditKeyEnv: bad })).toThrow(/NAME of an environment variable/);
   });
+  it("auditMaxBytes: accepted from 4096 up, refused below, fractional or not a number", () => {
+    expect(parse({ auditMaxBytes: 4096 }).auditMaxBytes).toBe(4096);
+    expect(parse().auditMaxBytes).toBeUndefined();
+    for (const bad of [0, 4095, 5000.5, "10000", null, -5]) expect(() => parse({ auditMaxBytes: bad })).toThrow(/auditMaxBytes/);
+  });
 });

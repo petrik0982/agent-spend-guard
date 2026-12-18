@@ -74,6 +74,8 @@ export interface SignerOptions {
   onAuditEvent?: AuditOptions["onEvent"];
   /** Secret (at least 32 bytes) that turns the audit chain into an HMAC chain; see AuditOptions.key. */
   auditKey?: AuditOptions["key"];
+  /** Rotate the audit file at this size (bytes, at least 4096); see AuditOptions.maxBytes. */
+  auditMaxBytes?: number;
   /** Called when the audit log cannot be written after a signature was made. The signer then halts. Default: console.error. */
   onAuditFailure?: (error: Error) => void;
   killSwitchFile?: string;
@@ -170,6 +172,7 @@ export class SignerService {
     if (opts.auditPath) ao.path = opts.auditPath;
     if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
     if (opts.auditKey !== undefined) ao.key = opts.auditKey;
+    if (opts.auditMaxBytes !== undefined) ao.maxBytes = opts.auditMaxBytes;
     this.audit = new AuditLog(ao);
     const anyPayee = Object.entries(opts.agents)
       .filter(([, a]) => a.allowAnyPayee)
