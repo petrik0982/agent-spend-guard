@@ -1,0 +1,45 @@
+name: mutation
+
+# Mutation testing breaks the code on purpose and checks that a test notices (see docs/MUTATION-LEDGER.md).
+# It is slow, so it runs once a day and on demand, not on every pull request.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stryker:
+    name: stryker (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      # One file group per job: a single run over all of src/ would take hours (policy.ts alone took 14 minutes on a
+      # 2-core machine), and split like this a failure points at the module that has weak tests.
+      matrix:
+        include:
+          - { name: policy, files: "src/policy.ts" }
+          - { name: guard, files: "src/guard.ts" }
+          - { name: money-audit-store, files: "src/money.ts,src/audit.ts,src/store.ts,src/store-sqlite.ts" }
+          - { name: signer-service, files: "src/signer/service.ts" }
+          - { name: signer-parsing, files: "src/signer/typed-data.ts,src/signer/config.ts,src/signer/remote.ts" }
+          - { name: signer-server, files: "src/signer/server.ts" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Stryker is installed here and not in package.json: its dependency tree carries advisories that would
+      # otherwise end up in every consumer's and every container's dependency list.
+      - run: npm i --no-save @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0 @stryker-mutator/typescript-checker@10.2.0
+      - run: npx stryker run --mutate "${{ matrix.files }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-report-${{ matrix.name }}
+          path: reports/mutation

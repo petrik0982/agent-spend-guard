@@ -35,7 +35,8 @@
     "signer:init": "tsx src/signer/init.ts",
     "attacks": "tsx attacks/run.ts",
     "prepublishOnly": "npm run typecheck && npm test && npm run build",
-    "prepare": "node -e \"if(require('fs').existsSync('tsconfig.build.json'))require('child_process').execSync('npm run build',{stdio:'inherit'})\""
+    "prepare": "node -e \"if(require('fs').existsSync('tsconfig.build.json'))require('child_process').execSync('npm run build',{stdio:'inherit'})\"",
+    "coverage": "vitest run --coverage"
   },
   "keywords": [
     "x402",
@@ -48,6 +49,7 @@
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "@x402/core": "^2.34.0",
     "@x402/evm": "^2.34.0",
     "@x402/express": "^2.34.0",
