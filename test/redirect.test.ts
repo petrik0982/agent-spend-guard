@@ -58,4 +58,12 @@ describe("P11: redirect after payment", () => {
     const blocked = r.guard.audit.entries.filter((e) => e.event === "redirect_blocked");
     expect(blocked[0]?.data).toMatchObject({ reason: "too many redirects" });
   });
+
+  it("sends the body of a paid POST exactly once to the server it was meant for", async () => {
+    // The redirect handling must not eat a request body on the way (a Request built from a Request consumes it).
+    const r = await rig({ "/pay": { price: "1000" } }, policy());
+    rigs.push(r);
+    const res = await r.pay(`${r.server.url}/pay`, { method: "POST", body: JSON.stringify({ q: "x" }), headers: { "content-type": "application/json" } });
+    expect(res.status).toBe(200);
+  });
 });

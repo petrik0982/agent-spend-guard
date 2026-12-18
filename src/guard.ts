@@ -84,12 +84,13 @@ export class SpendGuard {
   fetch(base: typeof globalThis.fetch, wrapWithPayment: (f: typeof globalThis.fetch) => typeof globalThis.fetch): typeof globalThis.fetch {
     const inner: typeof globalThis.fetch = async (input, init) => {
       const ctx = this.als.getStore();
-      const probe = new Request(input, init);
+      // Look at the headers only: building a Request from another Request would consume its body.
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
       // The paid retry carries a spendable authorization in a custom header. fetch strips Authorization and
       // cookies on a cross-origin redirect but forwards custom headers, so redirects of this one request are
       // followed here by hand and only within the origins the guard already evaluated (audit item P11).
-      const res = hasPaymentHeader(probe)
-        ? await this.followPaidRedirects(base, probe, ctx)
+      const res = hasPaymentHeader(headers)
+        ? await this.followPaidRedirects(base, new Request(input, init), ctx)
         : await base(input, init);
       if (ctx && res.url) ctx.finalUrl = res.url;
       return res;
@@ -297,7 +298,7 @@ export class SpendGuard {
   }
 }
 
-const hasPaymentHeader = (r: Request): boolean => r.headers.has("payment-signature") || r.headers.has("x-payment");
+const hasPaymentHeader = (h: Headers): boolean => h.has("payment-signature") || h.has("x-payment");
 
 function withoutBodyHeaders(h: Headers): Headers {
   const out = new Headers(h);
