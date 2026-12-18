@@ -83,8 +83,15 @@ export class SpendGuard {
    */
   fetch(base: typeof globalThis.fetch, wrapWithPayment: (f: typeof globalThis.fetch) => typeof globalThis.fetch): typeof globalThis.fetch {
     const inner: typeof globalThis.fetch = async (input, init) => {
-      const res = await base(input, init);
       const ctx = this.als.getStore();
+      // Look at the headers only: building a Request from another Request would consume its body.
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      // The paid retry carries a spendable authorization in a custom header. fetch strips Authorization and
+      // cookies on a cross-origin redirect but forwards custom headers, so redirects of this one request are
+      // followed here by hand and only within the origins the guard already evaluated (audit item P11).
+      const res = hasPaymentHeader(headers)
+        ? await this.followPaidRedirects(base, new Request(input, init), ctx)
+        : await base(input, init);
       if (ctx && res.url) ctx.finalUrl = res.url;
       return res;
     };
@@ -93,6 +100,33 @@ export class SpendGuard {
       const requestUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       return this.als.run({ requestUrl }, () => paid(input, init));
     };
+  }
+
+  /**
+   * Send a request that carries a payment header and follow its redirects only to origins the guard has already
+   * judged: the origin that was asked, and the origin the 402 came from. A redirect anywhere else is not followed;
+   * the 3xx response is returned as it is, the header never leaves for the other host, and the event is logged.
+   * At most 5 hops. The signature is already spent as far as the budget is concerned either way.
+   */
+  private async followPaidRedirects(base: typeof globalThis.fetch, first: Request, ctx: FetchContext | undefined): Promise<Response> {
+    const trusted = new Set<string>([new URL(first.url).origin]);
+    if (ctx?.finalUrl) trusted.add(new URL(ctx.finalUrl).origin);
+    let current = first;
+    for (let hop = 0; ; hop++) {
+      const spare = current.clone(); // the body of a 307/308 has to be sent again
+      const res = await base(new Request(current, { redirect: "manual" }));
+      const location = res.headers.get("location");
+      if (![301, 302, 303, 307, 308].includes(res.status) || !location) return res;
+      const next = new URL(location, current.url);
+      if (!trusted.has(next.origin) || hop >= 5) {
+        this.audit.append("redirect_blocked", { from: new URL(current.url).host, to: next.host, status: res.status, reason: hop >= 5 ? "too many redirects" : "origin not evaluated by the guard" });
+        return res;
+      }
+      const toGet = res.status === 303 || ((res.status === 301 || res.status === 302) && current.method === "POST");
+      current = toGet
+        ? new Request(next, { method: "GET", headers: withoutBodyHeaders(spare.headers) })
+        : new Request(next, spare);
+    }
   }
 
   // ------------------------------------------------------------------ controls
@@ -262,4 +296,12 @@ export class SpendGuard {
       if (timer) clearTimeout(timer);
     }
   }
+}
+
+const hasPaymentHeader = (h: Headers): boolean => h.has("payment-signature") || h.has("x-payment");
+
+function withoutBodyHeaders(h: Headers): Headers {
+  const out = new Headers(h);
+  for (const k of ["content-length", "content-type", "content-encoding"]) out.delete(k);
+  return out;
 }

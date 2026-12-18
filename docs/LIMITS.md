@@ -36,8 +36,13 @@ What this project does **not** protect against. If one of these matters to you, 
 - **Token rotation and roles.** One static token per agent, one admin token that can both halt and resume.
 - **Defaults are permissive for hosts and recipients.** With no `allowedHosts` and no `allowedPayTo`, the guard allows any
   (the signer, by contrast, refuses to start without a payee list). A strict mode is planned.
-- **Unverified hypothesis (audit item P11):** whether a redirect *after* payment could carry the signed payment header to
-  another host has not been tested.
+- **Redirects of the paid request (audit item P11, confirmed and fixed):** plain `fetch` forwards the payment header to a
+  different origin on a redirect. `guard.fetch()` now follows redirects of the paid retry by hand, only to the origin
+  that was asked and the origin the 402 came from (at most 5 hops); anything else is returned as the 3xx response and
+  logged as `redirect_blocked`. This covers only requests made through `guard.fetch()`; a client wired up without it is
+  not protected. A cross-origin redirect after a payment means the paid content is not delivered (the money may still
+  be spent); the caller sees a 3xx. A redirect that changes a POST into a GET drops the body. Not tested: HTTP/2,
+  proxies, a non-Node `fetch`.
 - **SQLite store:** synchronous (a busy database blocks the event loop for up to 5 s), no schema versioning, records are
   never pruned, and it relies on `node:sqlite`, which Node still marks experimental.
 - **No metrics endpoint**, no request ids in the signer's audit entries, no dry-run (shadow) mode.

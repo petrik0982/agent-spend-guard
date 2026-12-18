@@ -18,6 +18,8 @@ someone else's unrelated project.
 
 ### Fixed
 
+- **P11 (confirmed, then fixed):** a redirect answering the paid request sent the signed `PAYMENT-SIGNATURE` header to the other origin. It is now followed only within the origins the guard evaluated; otherwise the 3xx is returned and `redirect_blocked` is logged.
+
 - Opening one SQLite file from many processes at once failed with "database is locked" (found by the Node 22.13 CI job).
 - Parallel identical payments could be matched to the wrong reservation.
 - The audit chain broke when several writers shared a file (reduced; see `docs/LIMITS.md`).
