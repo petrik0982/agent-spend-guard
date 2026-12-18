@@ -15,7 +15,8 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { AuditLog, AuditWriteError, SignerService, sha256Hex, usdc, type SignerAgent } from "../src/index.js";
+import { AuditLog, AuditWriteError, usdc } from "../src/index.js";
+import { SignerService, sha256Hex, type SignerAgent } from "../src/signer/index.js";
 import { BASE_SEPOLIA, USDC_BASE_SEPOLIA, PAY_TO } from "../examples/mock-x402-server.js";
 import { policy, rig, type Rig } from "./helpers.js";
 

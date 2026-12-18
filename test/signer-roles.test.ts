@@ -13,7 +13,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { createSignerServer, sha256Hex, SignerService, usdc, type SignerAgent } from "../src/index.js";
+import { usdc } from "../src/index.js";
+import { createSignerServer, sha256Hex, SignerService, type SignerAgent } from "../src/signer/index.js";
 import { parseSignerConfig } from "../src/signer/config.js";
 import { BASE_SEPOLIA, USDC_BASE_SEPOLIA, PAY_TO } from "../examples/mock-x402-server.js";
 

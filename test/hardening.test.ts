@@ -12,8 +12,10 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { evaluate, resolvePolicy, sha256Hex, SignerService, usdc } from "../src/index.js";
-import type { PaymentInput, SignerAgent } from "../src/index.js";
+import { evaluate, resolvePolicy, usdc } from "../src/index.js";
+import { sha256Hex, SignerService } from "../src/signer/index.js";
+import type { PaymentInput } from "../src/index.js";
+import type { SignerAgent } from "../src/signer/index.js";
 import { BASE_SEPOLIA, PAY_TO, USDC_BASE_SEPOLIA } from "../examples/mock-x402-server.js";
 import { policy } from "./helpers.js";
 

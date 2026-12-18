@@ -14,7 +14,8 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { generatePrivateKey } from "viem/accounts";
-import { AuditLog, sha256Hex } from "../src/index.js";
+import { AuditLog } from "../src/index.js";
+import { sha256Hex } from "../src/signer/index.js";
 import { PAY_TO } from "../examples/mock-x402-server.js";
 import { policy } from "./helpers.js";
 

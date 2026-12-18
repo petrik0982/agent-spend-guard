@@ -24,7 +24,7 @@ The policy functions (`src/policy.ts`) are pure and shared: the guard and the si
 | `src/signer/service.ts` | tokens, per-agent policy, nonce memory, budgets, signing |
 | `src/signer/server.ts` | small HTTP front: limits, lockout, admin routes |
 | `src/signer/config.ts` | strict validation of `signer.config.json` |
-| `src/signer/remote.ts`, `cli.ts`, `init.ts` | agent-side client; command line; one-time key split |
+| `src/remote.ts` (agent side), `src/signer/cli.ts`, `init.ts` | agent-side signer client; command line; one-time key split |
 
 ## Life of a payment record
 
