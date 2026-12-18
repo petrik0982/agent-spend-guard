@@ -44,6 +44,8 @@ export interface SignerOptions {
   store?: SpendStore;
   auditPath?: string;
   onAuditEvent?: AuditOptions["onEvent"];
+  /** Secret (at least 32 bytes) that turns the audit chain into an HMAC chain; see AuditOptions.key. */
+  auditKey?: AuditOptions["key"];
   /** Called when the audit log cannot be written after a signature was made. The signer then halts. Default: console.error. */
   onAuditFailure?: (error: Error) => void;
   killSwitchFile?: string;
@@ -89,6 +91,7 @@ export class SignerService {
     const ao: AuditOptions = { now: this.now };
     if (opts.auditPath) ao.path = opts.auditPath;
     if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
+    if (opts.auditKey !== undefined) ao.key = opts.auditKey;
     this.audit = new AuditLog(ao);
     const anyPayee = Object.entries(opts.agents).filter(([, a]) => a.allowAnyPayee).map(([id]) => id);
     this.audit.append("signer_started", { address: opts.account.address, agents: Object.keys(opts.agents), anyPayee });

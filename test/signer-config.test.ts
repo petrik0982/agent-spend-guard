@@ -56,3 +56,13 @@ describe("parseSignerConfig", () => {
     expect(() => parse({ auditPath: undefined }, { ephemeral: true, stdoutAudit: false })).toThrow(/auditPath/);
   });
 });
+
+describe("auditKeyEnv", () => {
+  it("is optional and kept when it is a variable name", () => {
+    expect(parse().auditKeyEnv).toBeUndefined();
+    expect(parse({ auditKeyEnv: "SIGNER_AUDIT_KEY" }).auditKeyEnv).toBe("SIGNER_AUDIT_KEY");
+  });
+  it.each(["my key", "abc-def", "x".repeat(40) + "=", "1ABC"])("rejects %j: it must be a NAME, so a pasted secret is refused", (bad) => {
+    expect(() => parse({ auditKeyEnv: bad })).toThrow(/NAME of an environment variable/);
+  });
+});

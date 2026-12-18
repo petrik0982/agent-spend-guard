@@ -107,6 +107,10 @@ Rules the signer enforces at start-up, because it is the last line of defence fo
 - every agent needs a non-empty `allowedPayTo`, unless you write `allowAnyPayee: true` for it (recorded in the audit log);
 - `dbPath` and `auditPath` are required; `--ephemeral` (in-memory budgets) and `--stdout-audit` exist for development and say so loudly;
 - unknown keys in `signer.config.json` are errors, so a typo cannot weaken the setup;
+- optional but recommended: `"auditKeyEnv": "SIGNER_AUDIT_KEY"` names an environment variable holding a secret of at least 32 bytes
+  (`node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`); the audit chain then becomes an HMAC chain that
+  cannot be rewritten without that secret. Without it the signer prints a warning. In code: `auditKey` on `SpendGuard` and `SignerService`;
+  verify with `AuditLog.verifyFile(path, { key, head })`;
 - `signer:init` refuses to run without `RECEIVER_ADDRESS` in `.env`.
 
 ```ts

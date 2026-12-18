@@ -16,6 +16,10 @@ someone else's unrelated project.
 - **P4** BREAKING: unknown keys in a policy, an asset rule, an agent entry or `signer.config.json` are errors, with a "did you mean" hint.
 - **P5** BREAKING: `SqliteStore` moved to `@petrik0982/agent-spend-guard/sqlite`; importing the package root no longer loads `node:sqlite`. Minimum Node is now 22.13.
 
+### Added (audit)
+
+- **P9 (part 2):** optional HMAC-SHA-256 audit chain (`auditKey` for `SpendGuard` and `SignerService`, `auditKeyEnv` in `signer.config.json`, minimum 32 bytes, never written to the log). `AuditLog.verifyFile(path, { key, head })`, `audit.head`, tail-truncation check against a remembered head. The signer CLI warns when no key is configured. A keyed log cannot be opened without its key, and a plain log cannot be opened with one: start a new file when switching.
+
 ### Fixed
 
 - **P9 (part 1):** an audit log that cannot be written no longer produces undefined behaviour. The signer writes `sign_authorized` before it signs (new event; `signed` is now the confirmation). Before a signature: refuse with `AUDIT_UNAVAILABLE`. After one: keep the result, keep counting it, halt, call `onAuditFailure`. `AuditLog.append` throws `AuditWriteError` and refuses to append after a torn last line. BREAKING for log consumers: new event `sign_authorized`, and a guard or signer may now halt itself.
