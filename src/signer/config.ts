@@ -10,6 +10,10 @@ export interface SignerConfig {
   /** Name of the environment variable that holds the audit HMAC key (the key itself never goes into this file). */
   auditKeyEnv?: string;
   killSwitchFile?: string;
+  /** Serve HTTPS. Paths to PEM files; `clientCaFile` additionally demands a client certificate signed by that CA (mutual TLS). */
+  tls?: { certFile: string; keyFile: string; clientCaFile?: string };
+  /** Accept a plaintext key on a main network. See key-source.ts. */
+  acknowledgePlaintextKeyOnMainnet?: boolean;
   adminTokenSha256: string | string[];
   haltTokenSha256?: string | string[];
   statsTokenSha256?: string | string[];
@@ -30,12 +34,15 @@ const TOP_KEYS = [
   "auditPath",
   "auditKeyEnv",
   "killSwitchFile",
+  "tls",
+  "acknowledgePlaintextKeyOnMainnet",
   "adminTokenSha256",
   "haltTokenSha256",
   "statsTokenSha256",
   "agents",
 ] as const;
 const LISTEN_KEYS = ["host", "port"] as const;
+const TLS_KEYS = ["certFile", "keyFile", "clientCaFile"] as const;
 
 /**
  * Turn the parsed JSON file into a typed config, or throw one readable error. Audit items P3 and P4.
@@ -106,6 +113,25 @@ export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig
   if (auditKeyEnv !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(auditKeyEnv))
     throw new Error("config.auditKeyEnv must be the NAME of an environment variable (letters, digits, underscore), not the key itself");
 
+  let tls: SignerConfig["tls"];
+  if (c.tls !== undefined) {
+    if (typeof c.tls !== "object" || c.tls === null || Array.isArray(c.tls)) throw new Error("config.tls must be an object");
+    const t = c.tls as Record<string, unknown>;
+    assertKnownKeys(t, TLS_KEYS, "config.tls");
+    for (const k of ["certFile", "keyFile"] as const) {
+      if (typeof t[k] !== "string" || t[k] === "") throw new Error(`config.tls.${k} is required and must be a path`);
+    }
+    if (t.clientCaFile !== undefined && (typeof t.clientCaFile !== "string" || t.clientCaFile === ""))
+      throw new Error("config.tls.clientCaFile must be a path");
+    tls = {
+      certFile: t.certFile as string,
+      keyFile: t.keyFile as string,
+      ...(t.clientCaFile ? { clientCaFile: t.clientCaFile } : {}),
+    };
+  }
+  if (c.acknowledgePlaintextKeyOnMainnet !== undefined && typeof c.acknowledgePlaintextKeyOnMainnet !== "boolean")
+    throw new Error("config.acknowledgePlaintextKeyOnMainnet must be true or false");
+
   const out: SignerConfig = { listen: { host, port }, adminTokenSha256, agents: c.agents as Record<string, SignerAgent> };
   if (haltTokenSha256 !== undefined) out.haltTokenSha256 = haltTokenSha256;
   if (statsTokenSha256 !== undefined) out.statsTokenSha256 = statsTokenSha256;
@@ -116,5 +142,7 @@ export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig
   if (auditPath) out.auditPath = auditPath;
   if (auditKeyEnv) out.auditKeyEnv = auditKeyEnv;
   if (killSwitchFile) out.killSwitchFile = killSwitchFile;
+  if (tls) out.tls = tls;
+  if (c.acknowledgePlaintextKeyOnMainnet === true) out.acknowledgePlaintextKeyOnMainnet = true;
   return out;
 }

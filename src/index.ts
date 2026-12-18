@@ -14,6 +14,7 @@ export {
   type RequestContext,
   type SignerPolicy,
 } from "./signer/service.js";
-export { createSignerServer, type SignerServerOptions } from "./signer/server.js";
+export { createSignerServer, type SignerServerOptions, type SignerTlsOptions } from "./signer/server.js";
+export { assertKeyMayServe, isMainnetLike, TESTNET_CHAIN_IDS, type KeyProtection, type SignerAccount } from "./signer/key-source.js";
 export { createRemoteSigner, RemoteSignerError, type RemoteEvmSigner, type RemoteSignerOptions } from "./signer/remote.js";
 export { parseTransferAuthorization, SignerDenied } from "./signer/typed-data.js";

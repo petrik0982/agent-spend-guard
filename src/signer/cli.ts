@@ -10,7 +10,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { createSignerServer } from "./server.js";
+import { createSignerServer, type SignerTlsOptions } from "./server.js";
 import { parseSignerConfig } from "./config.js";
 import { SignerService, sha256Hex } from "./service.js";
 import { SqliteStore } from "../store-sqlite.js";
@@ -66,6 +66,9 @@ if (cmd === "keygen") {
     adminTokenSha256: cfg.adminTokenSha256,
     ...(cfg.haltTokenSha256 ? { haltTokenSha256: cfg.haltTokenSha256 } : {}),
     ...(cfg.statsTokenSha256 ? { statsTokenSha256: cfg.statsTokenSha256 } : {}),
+    // The key comes from a file or the environment here, so it is plaintext by definition (see key-source.ts).
+    keyProtection: "plaintext",
+    acknowledgePlaintextKeyOnMainnet: cfg.acknowledgePlaintextKeyOnMainnet === true || rest.includes("--i-accept-plaintext-key-on-mainnet"),
   };
   if (cfg.dbPath) {
     mkdirSync(dirname(cfg.dbPath), { recursive: true });
@@ -99,7 +102,26 @@ if (cmd === "keygen") {
     console.error(`${cfgPath}: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
   }
-  const srv = createSignerServer(svc, { host: cfg.listen.host, port: cfg.listen.port });
+  let tls: SignerTlsOptions | undefined;
+  if (cfg.tls) {
+    try {
+      if (process.platform !== "win32" && (statSync(cfg.tls.keyFile).mode & 0o077) !== 0)
+        console.warn(`warning: ${cfg.tls.keyFile} is readable by group or others; run chmod 600 on it.`);
+      tls = {
+        cert: readFileSync(cfg.tls.certFile),
+        key: readFileSync(cfg.tls.keyFile),
+        ...(cfg.tls.clientCaFile ? { clientCa: readFileSync(cfg.tls.clientCaFile) } : {}),
+      };
+    } catch (e) {
+      console.error(`${cfgPath}: cannot read the TLS files: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
+  } else if (!["127.0.0.1", "::1", "localhost"].includes(cfg.listen.host)) {
+    console.warn(
+      `warning: listening on ${cfg.listen.host} without TLS: bearer tokens travel in clear text. Keep it on a private network or set config.tls.`,
+    );
+  }
+  const srv = createSignerServer(svc, { host: cfg.listen.host, port: cfg.listen.port, ...(tls ? { tls } : {}) });
   const { url } = await srv.listen();
   console.log(`signer ${svc.address} listening on ${url}; agents: ${Object.keys(cfg.agents).join(", ")}`);
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void srv.close().then(() => process.exit(0)));

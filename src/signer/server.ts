@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createTlsServer, type Server as TlsServer } from "node:https";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { SignerService } from "./service.js";
@@ -13,7 +14,24 @@ export interface SignerServerOptions {
   maxAuthFailuresPerMinute?: number;
   /** How many client addresses the failure counter remembers at most. Default 10000. */
   maxTrackedAddresses?: number;
+  /**
+   * Serve HTTPS instead of HTTP (audit item P7). Without it the bearer token travels in clear text, which is acceptable
+   * only on loopback or a private network you control.
+   */
+  tls?: SignerTlsOptions;
   now?: () => number;
+}
+
+export interface SignerTlsOptions {
+  /** PEM certificate chain of the signer. */
+  cert: string | Buffer;
+  /** PEM private key of that certificate. */
+  key: string | Buffer;
+  /**
+   * PEM of the certificate authority whose client certificates are accepted. When set, a client without a certificate
+   * signed by it is dropped during the handshake, before any HTTP is read (mutual TLS). The bearer token is still required.
+   */
+  clientCa?: string | Buffer;
 }
 
 const MAX_TRACKED_ADDRESSES = 10_000;
@@ -95,7 +113,7 @@ const fail = (res: ServerResponse, status: number, code: string, message: string
 export function createSignerServer(
   svc: SignerService,
   opts: SignerServerOptions = {},
-): { server: Server; listen(): Promise<{ url: string }>; close(): Promise<void> } {
+): { server: Server | TlsServer; listen(): Promise<{ url: string }>; close(): Promise<void> } {
   const maxBody = opts.maxBodyBytes ?? 16 * 1024;
   const maxFails = opts.maxAuthFailuresPerMinute ?? 10;
   const now = opts.now ?? Date.now;
@@ -173,11 +191,22 @@ export function createSignerServer(
   };
   // The handler answers its own errors; this catch is only for a failure while answering (a socket that vanished), which
   // must not become an unhandled rejection, because that would stop the whole signer.
-  const server = createServer((req, res) => {
+  const onRequest = (req: IncomingMessage, res: ServerResponse) => {
     handle(req, res).catch(() => {
       res.destroy();
     });
-  });
+  };
+  const server = opts.tls
+    ? createTlsServer(
+        {
+          cert: opts.tls.cert,
+          key: opts.tls.key,
+          minVersion: "TLSv1.2",
+          ...(opts.tls.clientCa ? { ca: opts.tls.clientCa, requestCert: true, rejectUnauthorized: true } : {}),
+        },
+        onRequest,
+      )
+    : createServer(onRequest);
   server.headersTimeout = 10_000;
   server.requestTimeout = 10_000;
 
@@ -187,7 +216,9 @@ export function createSignerServer(
       new Promise((resolve) => {
         server.listen(opts.port ?? 0, opts.host ?? "127.0.0.1", () => {
           const a = server.address() as AddressInfo;
-          resolve({ url: `http://${opts.host === "0.0.0.0" ? "127.0.0.1" : (opts.host ?? "127.0.0.1")}:${a.port}` });
+          resolve({
+            url: `${opts.tls ? "https" : "http"}://${opts.host === "0.0.0.0" ? "127.0.0.1" : (opts.host ?? "127.0.0.1")}:${a.port}`,
+          });
         });
       }),
     close: () =>

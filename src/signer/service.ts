@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import type { PrivateKeyAccount } from "viem/accounts";
+import { assertKeyMayServe, type KeyProtection, type SignerAccount } from "./key-source.js";
 import { AuditLog, type AuditOptions } from "../audit.js";
 import { formatAtomic } from "../money.js";
 import { assertKnownKeys, evaluate, resolvePolicy, type ResolvedPolicy } from "../policy.js";
@@ -53,7 +53,15 @@ export interface SignerAgent {
 const AGENT_KEYS = ["tokenSha256", "policy", "allowAnyPayee"] as const satisfies readonly (keyof SignerAgent)[];
 
 export interface SignerOptions {
-  account: PrivateKeyAccount;
+  /** Anything that reports an address and signs EIP-712 data: a viem private-key account, or an adapter for a KMS/HSM. */
+  account: SignerAccount;
+  /**
+   * `plaintext` (default, fail-closed): the secret is in this process, so only test networks are served.
+   * `external`: the secret never enters this process (KMS/HSM adapter); main networks are allowed.
+   */
+  keyProtection?: KeyProtection;
+  /** Accept a plaintext key on a main network (small hot wallet). Written to the audit log. */
+  acknowledgePlaintextKeyOnMainnet?: boolean;
   agents: Record<string, SignerAgent>;
   /** Can halt, resume and read stats. A list of up to 4 hashes allows rotation. */
   adminTokenSha256: string | string[];
@@ -151,6 +159,13 @@ export class SignerService {
         }),
       );
     }
+    // P8: a key that lives in this process may not serve a main network unless the operator says so by name.
+    const protection: KeyProtection = opts.keyProtection ?? "plaintext";
+    const networks = [...this.policies.values()].flatMap((pol) => pol.assets.map((a) => a.network));
+    const plaintextOnMainnet = assertKeyMayServe(protection, networks, opts.acknowledgePlaintextKeyOnMainnet === true);
+    if (plaintextOnMainnet.length > 0) {
+      console.warn(`warning: a plaintext key serves ${plaintextOnMainnet.join(", ")}. Anyone who can read this host can take the balance.`);
+    }
     const ao: AuditOptions = { now: this.now };
     if (opts.auditPath) ao.path = opts.auditPath;
     if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
@@ -159,7 +174,13 @@ export class SignerService {
     const anyPayee = Object.entries(opts.agents)
       .filter(([, a]) => a.allowAnyPayee)
       .map(([id]) => id);
-    this.audit.append("signer_started", { address: opts.account.address, agents: Object.keys(opts.agents), anyPayee });
+    this.audit.append("signer_started", {
+      address: opts.account.address,
+      agents: Object.keys(opts.agents),
+      anyPayee,
+      keyProtection: protection,
+      plaintextOnMainnet,
+    });
     if (anyPayee.length > 0) {
       console.warn(`warning: agent(s) ${anyPayee.join(", ")} may pay any recipient; only the budget limits a compromised agent.`);
     }

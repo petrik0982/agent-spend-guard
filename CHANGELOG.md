@@ -20,6 +20,11 @@ someone else's unrelated project.
 
 - **P9 (part 2):** optional HMAC-SHA-256 audit chain (`auditKey` for `SpendGuard` and `SignerService`, `auditKeyEnv` in `signer.config.json`, minimum 32 bytes, never written to the log). `AuditLog.verifyFile(path, { key, head })`, `audit.head`, tail-truncation check against a remembered head. The signer CLI warns when no key is configured. A keyed log cannot be opened without its key, and a plain log cannot be opened with one: start a new file when switching.
 
+### Added (signer transport and key handling)
+
+- **P7:** optional TLS for the signer (`tls.certFile/keyFile`, optional `clientCaFile` for mutual TLS; TLS 1.2 or newer) and `createRemoteSigner({ tls: { ca, cert, key } })`. Off by default; a warning is printed when listening on a non-loopback address without it.
+- **P8:** BREAKING for anyone serving a main network from a key file: the signer refuses to start when a plaintext key would serve a network that is not a known testnet, unless `acknowledgePlaintextKeyOnMainnet` (config) / `--i-accept-plaintext-key-on-mainnet` is given; the choice is audited in `signer_started`. `SignerOptions.account` is now any `{ address, signTypedData }` and `keyProtection: "external"` marks a KMS/HSM-style account. No KMS/HSM adapter is included.
+
 ### Changed (BREAKING)
 
 - **P6:** `SpendGuard` refuses to start without a non-empty `policy.allowedHosts` and `policy.allowedPayTo`, unless `allowAnyHost: true` / `allowAnyPayee: true` is passed. The choice is written to the audit log (`guard_started.anyHost/anyPayee`) and warned on the console. Code that relied on the old permissive default must add one of the two. Attack scenarios and demos opt out explicitly; the attack table is unchanged.
