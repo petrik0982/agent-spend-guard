@@ -1,0 +1,10 @@
+dist
+coverage
+reports
+.stryker-tmp
+node_modules
+tools/node_modules
+package-lock.json
+tools/package-lock.json
+docs/ATTACKS.md
+*.md

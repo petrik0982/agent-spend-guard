@@ -43,6 +43,25 @@ jobs:
           git diff --exit-code docs/ATTACKS.md
       - run: npm audit --audit-level=high
 
+  lint:
+    name: lint and formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tools/package-lock.json
+      # The package's own dependencies are needed too: the type-aware rules read the code's types.
+      - run: npm ci
+      - run: npm run tools:install
+      - run: npm run lint
+      - run: npm run format:check
+
   package:
     name: clean install of the packed tarball
     runs-on: ubuntu-latest

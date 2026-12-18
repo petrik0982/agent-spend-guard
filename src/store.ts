@@ -31,9 +31,18 @@ export class MemoryStore implements SpendStore {
         const r = this.rows.get(id);
         return r ? { ...r } : undefined;
       },
-      since: (ms) => [...this.rows.values()].filter((r) => r.createdAt >= ms).sort((a, b) => a.createdAt - b.createdAt).map((r) => ({ ...r })),
+      since: (ms) =>
+        [...this.rows.values()]
+          .filter((r) => r.createdAt >= ms)
+          .sort((a, b) => a.createdAt - b.createdAt)
+          .map((r) => ({ ...r })),
     });
   }
-  getFlag(k: string) { return this.flags.get(k); }
-  setFlag(k: string, v: string | undefined) { v === undefined ? this.flags.delete(k) : this.flags.set(k, v); }
+  getFlag(k: string) {
+    return this.flags.get(k);
+  }
+  setFlag(k: string, v: string | undefined) {
+    if (v === undefined) this.flags.delete(k);
+    else this.flags.set(k, v);
+  }
 }

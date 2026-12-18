@@ -36,7 +36,11 @@
     "attacks": "tsx attacks/run.ts",
     "prepublishOnly": "npm run typecheck && npm test && npm run build",
     "prepare": "node -e \"if(require('fs').existsSync('tsconfig.build.json'))require('child_process').execSync('npm run build',{stdio:'inherit'})\"",
-    "coverage": "vitest run --coverage"
+    "coverage": "vitest run --coverage",
+    "lint": "node tools/node_modules/eslint/bin/eslint.js --config tools/eslint.config.js .",
+    "format": "node tools/node_modules/prettier/bin/prettier.cjs --write .",
+    "format:check": "node tools/node_modules/prettier/bin/prettier.cjs --check .",
+    "tools:install": "npm ci --prefix tools"
   },
   "keywords": [
     "x402",

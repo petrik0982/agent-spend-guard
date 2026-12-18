@@ -23,7 +23,18 @@ export interface ServeFlags {
   stdoutAudit: boolean;
 }
 
-const TOP_KEYS = ["listen", "keyFile", "dbPath", "auditPath", "auditKeyEnv", "killSwitchFile", "adminTokenSha256", "haltTokenSha256", "statsTokenSha256", "agents"] as const;
+const TOP_KEYS = [
+  "listen",
+  "keyFile",
+  "dbPath",
+  "auditPath",
+  "auditKeyEnv",
+  "killSwitchFile",
+  "adminTokenSha256",
+  "haltTokenSha256",
+  "statsTokenSha256",
+  "agents",
+] as const;
 const LISTEN_KEYS = ["host", "port"] as const;
 
 /**
@@ -47,8 +58,11 @@ export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig
   };
   const tokenField = (k: string, required: boolean): string | string[] | undefined => {
     const v = c[k];
-    if (v === undefined) { if (required) throw new Error(`config.${k} is required (sha256 hex of the token, or a list of up to 4 for rotation)`); return undefined; }
-    if (typeof v === "string" || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string"))) return v as string | string[];
+    if (v === undefined) {
+      if (required) throw new Error(`config.${k} is required (sha256 hex of the token, or a list of up to 4 for rotation)`);
+      return undefined;
+    }
+    if (typeof v === "string" || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string"))) return v;
     throw new Error(`config.${k} must be a sha256 hex string or a non-empty list of them`);
   };
   const adminTokenSha256 = tokenField("adminTokenSha256", true) as string | string[];
@@ -58,33 +72,45 @@ export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig
     throw new Error("config.agents must list at least one agent");
   }
 
-  let host = "127.0.0.1", port = 4030;
+  let host = "127.0.0.1",
+    port = 4030;
   if (c.listen !== undefined) {
     if (typeof c.listen !== "object" || c.listen === null || Array.isArray(c.listen)) throw new Error("config.listen must be an object");
     const l = c.listen as Record<string, unknown>;
     assertKnownKeys(l, LISTEN_KEYS, "config.listen");
-    if (l.host !== undefined) { if (typeof l.host !== "string" || l.host === "") throw new Error("config.listen.host must be a string"); host = l.host; }
+    if (l.host !== undefined) {
+      if (typeof l.host !== "string" || l.host === "") throw new Error("config.listen.host must be a string");
+      host = l.host;
+    }
     if (l.port !== undefined) {
-      if (typeof l.port !== "number" || !Number.isInteger(l.port) || l.port < 0 || l.port > 65535) throw new Error("config.listen.port must be an integer from 0 to 65535");
+      if (typeof l.port !== "number" || !Number.isInteger(l.port) || l.port < 0 || l.port > 65535)
+        throw new Error("config.listen.port must be an integer from 0 to 65535");
       port = l.port;
     }
   }
 
-  const dbPath = str("dbPath"), auditPath = str("auditPath");
+  const dbPath = str("dbPath"),
+    auditPath = str("auditPath");
   if (!dbPath && !flags.ephemeral) {
-    throw new Error("config.dbPath is required: without it budgets, rate limits and nonces live in memory and reset on every restart. For development only, start with --ephemeral");
+    throw new Error(
+      "config.dbPath is required: without it budgets, rate limits and nonces live in memory and reset on every restart. For development only, start with --ephemeral",
+    );
   }
   if (!auditPath && !flags.stdoutAudit) {
-    throw new Error("config.auditPath is required: a signer that holds a key must keep its audit trail. For development only, start with --stdout-audit");
+    throw new Error(
+      "config.auditPath is required: a signer that holds a key must keep its audit trail. For development only, start with --stdout-audit",
+    );
   }
 
   const auditKeyEnv = str("auditKeyEnv");
-  if (auditKeyEnv !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(auditKeyEnv)) throw new Error("config.auditKeyEnv must be the NAME of an environment variable (letters, digits, underscore), not the key itself");
+  if (auditKeyEnv !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(auditKeyEnv))
+    throw new Error("config.auditKeyEnv must be the NAME of an environment variable (letters, digits, underscore), not the key itself");
 
   const out: SignerConfig = { listen: { host, port }, adminTokenSha256, agents: c.agents as Record<string, SignerAgent> };
   if (haltTokenSha256 !== undefined) out.haltTokenSha256 = haltTokenSha256;
   if (statsTokenSha256 !== undefined) out.statsTokenSha256 = statsTokenSha256;
-  const keyFile = str("keyFile"), killSwitchFile = str("killSwitchFile");
+  const keyFile = str("keyFile"),
+    killSwitchFile = str("killSwitchFile");
   if (keyFile) out.keyFile = keyFile;
   if (dbPath) out.dbPath = dbPath;
   if (auditPath) out.auditPath = auditPath;

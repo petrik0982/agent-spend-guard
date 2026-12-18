@@ -14,8 +14,12 @@ import { BASE_SEPOLIA, PAY_TO, USDC_BASE_SEPOLIA } from "../examples/mock-x402-s
 const account = privateKeyToAccount(generatePrivateKey());
 const TOKEN = "t".repeat(30);
 const FIELDS = [
-  { name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" },
-  { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" },
+  { name: "from", type: "address" },
+  { name: "to", type: "address" },
+  { name: "value", type: "uint256" },
+  { name: "validAfter", type: "uint256" },
+  { name: "validBefore", type: "uint256" },
+  { name: "nonce", type: "bytes32" },
 ];
 const typedData = (atMs: number, over: Record<string, unknown> = {}) => {
   const s = Math.floor(atMs / 1000);
@@ -23,17 +27,46 @@ const typedData = (atMs: number, over: Record<string, unknown> = {}) => {
     domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA },
     types: { TransferWithAuthorization: FIELDS },
     primaryType: "TransferWithAuthorization",
-    message: { from: account.address, to: PAY_TO, value: usdc("1"), validAfter: String(s - 600), validBefore: String(s + 60), nonce: "0x" + randomBytes(32).toString("hex"), ...over },
+    message: {
+      from: account.address,
+      to: PAY_TO,
+      value: usdc("1"),
+      validAfter: String(s - 600),
+      validBefore: String(s + 60),
+      nonce: "0x" + randomBytes(32).toString("hex"),
+      ...over,
+    },
   };
 };
-const service = (clock: { now: number }) => new SignerService({
-  account, adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)), now: () => clock.now,
-  agents: { a: { tokenSha256: sha256Hex(TOKEN), policy: {
-    assets: [{ network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, symbol: "USDC", decimals: 6, maxPerPayment: usdc("1"), dailyBudget: usdc("1") }],
-    allowedPayTo: [PAY_TO],
-  } } },
-});
-const outcome = async (p: Promise<unknown>) => p.then(() => "signed", (e: { code?: string }) => e.code ?? "error");
+const service = (clock: { now: number }) =>
+  new SignerService({
+    account,
+    adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)),
+    now: () => clock.now,
+    agents: {
+      a: {
+        tokenSha256: sha256Hex(TOKEN),
+        policy: {
+          assets: [
+            {
+              network: BASE_SEPOLIA,
+              asset: USDC_BASE_SEPOLIA,
+              symbol: "USDC",
+              decimals: 6,
+              maxPerPayment: usdc("1"),
+              dailyBudget: usdc("1"),
+            },
+          ],
+          allowedPayTo: [PAY_TO],
+        },
+      },
+    },
+  });
+const outcome = async (p: Promise<unknown>) =>
+  p.then(
+    () => "signed",
+    (e: { code?: string }) => e.code ?? "error",
+  );
 
 // T7. Mutant: the line that keeps a signed record "counting" for the whole window (expiresAt = MAX_SAFE_INTEGER) was removed.
 // Hypothesis: a signature of 60 s validity still occupies the budget two hours later and until exactly 24 h after
@@ -57,7 +90,7 @@ describe("T7: every signature occupies the budget for 24 hours", () => {
     const svc = service(clock);
     await svc.signTypedData("a", typedData(clock.now));
     clock.now = T0 + 2 * HOUR;
-    expect(JSON.stringify(svc.stats("a"))).toContain("\"1\"");
+    expect(JSON.stringify(svc.stats("a"))).toContain('"1"');
   });
 });
 
@@ -95,10 +128,30 @@ describe("T8: the type description must be exactly EIP-3009", () => {
 describe("pins for behaviour that is easy to lose without noticing", () => {
   it("authenticateAgent checks every agent, so response time does not reveal which one matched", () => {
     // Observable stand-in for the property: with N agents the token is hashed and compared N times, never fewer.
-    const svc = new SignerService({ account, adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)), agents: {
-      a: { tokenSha256: sha256Hex("a".repeat(30)), policy: { assets: [{ network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, symbol: "USDC", decimals: 6, maxPerPayment: "1", dailyBudget: "1" }], allowedPayTo: [PAY_TO] } },
-      b: { tokenSha256: sha256Hex("b".repeat(30)), policy: { assets: [{ network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, symbol: "USDC", decimals: 6, maxPerPayment: "1", dailyBudget: "1" }], allowedPayTo: [PAY_TO] } },
-    } });
+    const svc = new SignerService({
+      account,
+      adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)),
+      agents: {
+        a: {
+          tokenSha256: sha256Hex("a".repeat(30)),
+          policy: {
+            assets: [
+              { network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, symbol: "USDC", decimals: 6, maxPerPayment: "1", dailyBudget: "1" },
+            ],
+            allowedPayTo: [PAY_TO],
+          },
+        },
+        b: {
+          tokenSha256: sha256Hex("b".repeat(30)),
+          policy: {
+            assets: [
+              { network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, symbol: "USDC", decimals: 6, maxPerPayment: "1", dailyBudget: "1" },
+            ],
+            allowedPayTo: [PAY_TO],
+          },
+        },
+      },
+    });
     expect(svc.authenticateAgent("a".repeat(30))).toBe("a");
     expect(svc.authenticateAgent("b".repeat(30))).toBe("b");
     expect(svc.authenticateAgent("c".repeat(30))).toBeUndefined();
@@ -107,7 +160,12 @@ describe("pins for behaviour that is easy to lose without noticing", () => {
   it("swapping two adjacent audit lines, or duplicating one, breaks the chain", () => {
     const log = new AuditLog();
     for (const e of ["a", "b", "c", "d"]) log.append(e);
-    const [e1, e2, e3, e4] = log.entries as [typeof log.entries[number], typeof log.entries[number], typeof log.entries[number], typeof log.entries[number]];
+    const [e1, e2, e3, e4] = log.entries as [
+      (typeof log.entries)[number],
+      (typeof log.entries)[number],
+      (typeof log.entries)[number],
+      (typeof log.entries)[number],
+    ];
     expect(AuditLog.verifyEntries([e1, e2, e3, e4])).toEqual({ ok: true });
     expect(AuditLog.verifyEntries([e1, e3, e2, e4]).ok).toBe(false);
     expect(AuditLog.verifyEntries([e1, e2, e2, e3, e4]).ok).toBe(false);

@@ -5,7 +5,11 @@
  * unlimited spending with a single signature.
  */
 export class SignerDenied extends Error {
-  constructor(public readonly code: string, message: string, public readonly status = 403) {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly status = 403,
+  ) {
     super(message);
     this.name = "SignerDenied";
   }
@@ -62,14 +66,23 @@ function uint(v: unknown, field: string): bigint {
 export function parseTransferAuthorization(td: unknown): ParsedAuthorization {
   if (!isObj(td)) throw new SignerDenied("BAD_TYPED_DATA", "typed data must be an object", 400);
   if (td.primaryType !== "TransferWithAuthorization") {
-    throw new SignerDenied("TYPE_NOT_ALLOWED", `only TransferWithAuthorization may be signed, not ${JSON.stringify(String(td.primaryType)).slice(0, 60)}`);
+    throw new SignerDenied(
+      "TYPE_NOT_ALLOWED",
+      `only TransferWithAuthorization may be signed, not ${JSON.stringify(String(td.primaryType)).slice(0, 60)}`,
+    );
   }
   const types = td.types;
   if (!isObj(types) || !sameKeys(types, ["TransferWithAuthorization"])) {
     throw new SignerDenied("TYPE_NOT_ALLOWED", "typed data must define exactly the TransferWithAuthorization type");
   }
   const fields = types.TransferWithAuthorization;
-  if (!Array.isArray(fields) || fields.length !== EXPECTED_FIELDS.length || !EXPECTED_FIELDS.every((e, i) => isObj(fields[i]) && fields[i].name === e.name && fields[i].type === e.type && Object.keys(fields[i] as object).length === 2)) {
+  if (
+    !Array.isArray(fields) ||
+    fields.length !== EXPECTED_FIELDS.length ||
+    !EXPECTED_FIELDS.every(
+      (e, i) => isObj(fields[i]) && fields[i].name === e.name && fields[i].type === e.type && Object.keys(fields[i]).length === 2,
+    )
+  ) {
     throw new SignerDenied("TYPE_NOT_ALLOWED", "TransferWithAuthorization field layout differs from EIP-3009");
   }
   const d = td.domain;
@@ -79,21 +92,47 @@ export function parseTransferAuthorization(td: unknown): ParsedAuthorization {
   if (typeof d.name !== "string" || typeof d.version !== "string" || d.name.length > 64 || d.version.length > 16) {
     throw new SignerDenied("BAD_TYPED_DATA", "domain name/version invalid", 400);
   }
-  if (typeof d.chainId !== "number" || !Number.isSafeInteger(d.chainId) || d.chainId <= 0) throw new SignerDenied("BAD_TYPED_DATA", "domain.chainId invalid", 400);
-  if (typeof d.verifyingContract !== "string" || !ADDRESS_RE.test(d.verifyingContract)) throw new SignerDenied("BAD_TYPED_DATA", "domain.verifyingContract invalid", 400);
+  if (typeof d.chainId !== "number" || !Number.isSafeInteger(d.chainId) || d.chainId <= 0)
+    throw new SignerDenied("BAD_TYPED_DATA", "domain.chainId invalid", 400);
+  if (typeof d.verifyingContract !== "string" || !ADDRESS_RE.test(d.verifyingContract))
+    throw new SignerDenied("BAD_TYPED_DATA", "domain.verifyingContract invalid", 400);
   const m = td.message;
-  if (!isObj(m) || !sameKeys(m, EXPECTED_FIELDS.map((f) => f.name))) throw new SignerDenied("BAD_TYPED_DATA", "message must have exactly the six EIP-3009 fields", 400);
-  for (const k of ["from", "to"] as const) if (typeof m[k] !== "string" || !ADDRESS_RE.test(m[k] as string)) throw new SignerDenied("BAD_TYPED_DATA", `${k} is not an address`, 400);
+  if (
+    !isObj(m) ||
+    !sameKeys(
+      m,
+      EXPECTED_FIELDS.map((f) => f.name),
+    )
+  )
+    throw new SignerDenied("BAD_TYPED_DATA", "message must have exactly the six EIP-3009 fields", 400);
+  for (const k of ["from", "to"] as const)
+    if (typeof m[k] !== "string" || !ADDRESS_RE.test(m[k])) throw new SignerDenied("BAD_TYPED_DATA", `${k} is not an address`, 400);
   if (typeof m.nonce !== "string" || !NONCE_RE.test(m.nonce)) throw new SignerDenied("BAD_TYPED_DATA", "nonce must be 32 bytes hex", 400);
-  const value = uint(m.value, "value"), validAfter = uint(m.validAfter, "validAfter"), validBefore = uint(m.validBefore, "validBefore");
+  const value = uint(m.value, "value"),
+    validAfter = uint(m.validAfter, "validAfter"),
+    validBefore = uint(m.validBefore, "validBefore");
   return {
-    chainId: d.chainId, network: `eip155:${d.chainId}`, asset: d.verifyingContract.toLowerCase(),
-    from: (m.from as string).toLowerCase(), to: (m.to as string).toLowerCase(), value, validAfter, validBefore, nonce: (m.nonce as string).toLowerCase(),
+    chainId: d.chainId,
+    network: `eip155:${d.chainId}`,
+    asset: d.verifyingContract.toLowerCase(),
+    from: (m.from as string).toLowerCase(),
+    to: (m.to as string).toLowerCase(),
+    value,
+    validAfter,
+    validBefore,
+    nonce: m.nonce.toLowerCase(),
     typedData: {
       domain: { name: d.name, version: d.version, chainId: d.chainId, verifyingContract: d.verifyingContract as `0x${string}` },
       types: { TransferWithAuthorization: EXPECTED_FIELDS },
       primaryType: "TransferWithAuthorization",
-      message: { from: m.from as `0x${string}`, to: m.to as `0x${string}`, value, validAfter, validBefore, nonce: m.nonce as `0x${string}` },
+      message: {
+        from: m.from as `0x${string}`,
+        to: m.to as `0x${string}`,
+        value,
+        validAfter,
+        validBefore,
+        nonce: m.nonce as `0x${string}`,
+      },
     },
   };
 }

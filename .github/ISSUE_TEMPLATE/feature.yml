@@ -8,4 +8,9 @@ body:
     validations: { required: true }
   - type: textarea
     id: idea
-    attributes: { label: What you have in mind, and what it could weaken, description: "New features can loosen a limit; say how you would test that they don't." }
+    attributes:
+      {
+        label: What you have in mind,
+        and what it could weaken,
+        description: "New features can loosen a limit; say how you would test that they don't.",
+      }

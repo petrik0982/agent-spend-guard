@@ -16,11 +16,17 @@ import { SignerService, sha256Hex } from "./service.js";
 import { SqliteStore } from "../store-sqlite.js";
 
 const [cmd, ...rest] = process.argv.slice(2);
-const arg = (name: string) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : undefined; };
+const arg = (name: string) => {
+  const i = rest.indexOf(`--${name}`);
+  return i >= 0 ? rest[i + 1] : undefined;
+};
 
 if (cmd === "keygen") {
   const out = arg("out") ?? "data/signer.key";
-  if (existsSync(out)) { console.error(`refusing to overwrite ${out}`); process.exit(1); }
+  if (existsSync(out)) {
+    console.error(`refusing to overwrite ${out}`);
+    process.exit(1);
+  }
   mkdirSync(dirname(out), { recursive: true });
   const key = generatePrivateKey();
   writeFileSync(out, key + "\n", { mode: 0o600 });
@@ -32,7 +38,10 @@ if (cmd === "keygen") {
   const cfgPath = arg("config") ?? "signer.config.json";
   let cfg: ReturnType<typeof parseSignerConfig>;
   try {
-    cfg = parseSignerConfig(JSON.parse(readFileSync(cfgPath, "utf8")), { ephemeral: rest.includes("--ephemeral"), stdoutAudit: rest.includes("--stdout-audit") });
+    cfg = parseSignerConfig(JSON.parse(readFileSync(cfgPath, "utf8")), {
+      ephemeral: rest.includes("--ephemeral"),
+      stdoutAudit: rest.includes("--stdout-audit"),
+    });
   } catch (e) {
     console.error(`${cfgPath}: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
@@ -40,26 +49,45 @@ if (cmd === "keygen") {
   // Startup self-checks. They only warn: refusing to start would turn a hardening hint into an outage, and a
   // wrong guess here (rootless containers, odd mounts) must not block someone who knows their setup.
   if (typeof process.getuid === "function" && process.getuid() === 0) {
-    console.warn("warning: the signer runs as root. Use the provided image (user \"node\") or another unprivileged account.");
+    console.warn('warning: the signer runs as root. Use the provided image (user "node") or another unprivileged account.');
   }
   if (cfg.keyFile && existsSync(cfg.keyFile) && process.platform !== "win32" && (statSync(cfg.keyFile).mode & 0o077) !== 0) {
     console.warn(`warning: ${cfg.keyFile} is readable by group or others; run chmod 600 on it.`);
   }
   const key = (process.env.SIGNER_PRIVATE_KEY ?? (cfg.keyFile ? readFileSync(cfg.keyFile, "utf8") : "")).trim();
-  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) { console.error("no valid private key: set SIGNER_PRIVATE_KEY or keyFile"); process.exit(1); }
+  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) {
+    console.error("no valid private key: set SIGNER_PRIVATE_KEY or keyFile");
+    process.exit(1);
+  }
   const account = privateKeyToAccount(key as `0x${string}`);
-  const opts: ConstructorParameters<typeof SignerService>[0] = { account, agents: cfg.agents, adminTokenSha256: cfg.adminTokenSha256, ...(cfg.haltTokenSha256 ? { haltTokenSha256: cfg.haltTokenSha256 } : {}), ...(cfg.statsTokenSha256 ? { statsTokenSha256: cfg.statsTokenSha256 } : {}) };
-  if (cfg.dbPath) { mkdirSync(dirname(cfg.dbPath), { recursive: true }); opts.store = new SqliteStore(cfg.dbPath); }
-  if (cfg.auditPath) { mkdirSync(dirname(cfg.auditPath), { recursive: true }); opts.auditPath = cfg.auditPath; }
+  const opts: ConstructorParameters<typeof SignerService>[0] = {
+    account,
+    agents: cfg.agents,
+    adminTokenSha256: cfg.adminTokenSha256,
+    ...(cfg.haltTokenSha256 ? { haltTokenSha256: cfg.haltTokenSha256 } : {}),
+    ...(cfg.statsTokenSha256 ? { statsTokenSha256: cfg.statsTokenSha256 } : {}),
+  };
+  if (cfg.dbPath) {
+    mkdirSync(dirname(cfg.dbPath), { recursive: true });
+    opts.store = new SqliteStore(cfg.dbPath);
+  }
+  if (cfg.auditPath) {
+    mkdirSync(dirname(cfg.auditPath), { recursive: true });
+    opts.auditPath = cfg.auditPath;
+  }
   if (cfg.auditKeyEnv) {
     const k = process.env[cfg.auditKeyEnv];
-    if (!k || Buffer.byteLength(k) < 32) { console.error(`${cfgPath}: environment variable ${cfg.auditKeyEnv} (config.auditKeyEnv) must hold an audit key of at least 32 bytes`); process.exit(1); }
+    if (!k || Buffer.byteLength(k) < 32) {
+      console.error(`${cfgPath}: environment variable ${cfg.auditKeyEnv} (config.auditKeyEnv) must hold an audit key of at least 32 bytes`);
+      process.exit(1);
+    }
     opts.auditKey = k;
   } else {
     console.warn("warning: no auditKeyEnv: the audit chain is plain SHA-256, so whoever can write the file can rewrite it undetected.");
   }
   if (cfg.killSwitchFile) opts.killSwitchFile = cfg.killSwitchFile;
-  if (!cfg.dbPath) console.warn("warning: --ephemeral: budgets, rate limits and nonces are kept in memory and reset on restart. Development only.");
+  if (!cfg.dbPath)
+    console.warn("warning: --ephemeral: budgets, rate limits and nonces are kept in memory and reset on restart. Development only.");
   if (!cfg.auditPath) {
     console.warn("warning: --stdout-audit: the audit trail is written to stdout only; capture it somewhere durable.");
     opts.onAuditEvent = (entry) => console.log(JSON.stringify(entry));

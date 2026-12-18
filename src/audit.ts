@@ -9,7 +9,11 @@ function canonical(v: unknown): string {
   if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "null";
   if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
   const o = v as Record<string, unknown>;
-  return `{${Object.keys(o).sort().filter((k) => o[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(",")}}`;
+  return `{${Object.keys(o)
+    .sort()
+    .filter((k) => o[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
+    .join(",")}}`;
 }
 
 /** Plain SHA-256, or HMAC-SHA-256 when a key is given. The key is never written to the log. */
@@ -20,7 +24,8 @@ const MIN_KEY_BYTES = 32;
 function toKey(k: string | Uint8Array | undefined): Buffer | undefined {
   if (k === undefined) return undefined;
   const b = typeof k === "string" ? Buffer.from(k, "utf8") : Buffer.from(k);
-  if (b.length < MIN_KEY_BYTES) throw new Error(`audit key must be at least ${MIN_KEY_BYTES} bytes (for example 32 random bytes as base64url); got ${b.length}`);
+  if (b.length < MIN_KEY_BYTES)
+    throw new Error(`audit key must be at least ${MIN_KEY_BYTES} bytes (for example 32 random bytes as base64url); got ${b.length}`);
   return b;
 }
 
@@ -38,7 +43,10 @@ export type VerifyResult = { ok: true } | { ok: false; brokenAtLine: number; rea
 
 /** The log could not be written (full disk, missing directory, permissions) or its last line is damaged. */
 export class AuditWriteError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) { super(message, options); this.name = "AuditWriteError"; }
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "AuditWriteError";
+  }
 }
 
 export interface AuditOptions {
@@ -73,7 +81,9 @@ export class AuditLog {
     if (opts.path && existsSync(opts.path)) {
       const res = AuditLog.verifyFile(opts.path, this.key ? { key: this.key } : {});
       if (!res.ok) {
-        const hint = this.key ? " (or the file was written with a different key or without one)" : " (or it was written with an audit key, which must be supplied)";
+        const hint = this.key
+          ? " (or the file was written with a different key or without one)"
+          : " (or it was written with an audit key, which must be supplied)";
         throw new Error(`audit log ${opts.path} is corrupt at line ${res.brokenAtLine}${hint}: refusing to continue`);
       }
       const lines = readFileSync(opts.path, "utf8").split("\n").filter(Boolean);
@@ -85,7 +95,9 @@ export class AuditLog {
     }
   }
   /** Position of the newest entry. Store it somewhere else and pass it to verifyFile(..., { head }) later to detect a cut-off tail. */
-  get head(): { seq: number; hash: string } { return { seq: this.seq, hash: this.prev }; }
+  get head(): { seq: number; hash: string } {
+    return { seq: this.seq, hash: this.prev };
+  }
 
   private resyncFromFile(): void {
     const path = this.opts.path;
@@ -101,7 +113,10 @@ export class AuditLog {
       // inside the chain, so stop and let a human look at the file.
       throw new AuditWriteError(`audit log ${path} ends in a damaged line; repair or move the file before continuing`, { cause });
     }
-    if (last && last.seq >= this.seq) { this.seq = last.seq; this.prev = last.hash; }
+    if (last && last.seq >= this.seq) {
+      this.seq = last.seq;
+      this.prev = last.hash;
+    }
   }
   /**
    * Add one entry. Throws AuditWriteError if it could not be stored; in that case nothing is remembered in memory
@@ -126,7 +141,11 @@ export class AuditLog {
     this.prev = entry.hash;
     this.entries.push(entry);
     if (this.entries.length > 10_000) this.entries.shift();
-    try { this.opts.onEvent?.(entry); } catch { /* a broken sink must not stop payments from being logged */ }
+    try {
+      this.opts.onEvent?.(entry);
+    } catch {
+      /* a broken sink must not stop payments from being logged */
+    }
     return entry;
   }
   static verifyEntries(entries: AuditEntry[], opts: VerifyOptions = {}): VerifyResult {
@@ -142,7 +161,12 @@ export class AuditLog {
     }
     if (opts.head) {
       const at = entries[opts.head.seq - 1];
-      if (!at || at.hash !== opts.head.hash) return { ok: false, brokenAtLine: entries.length + 1, reason: `entry ${opts.head.seq} is missing or different: the tail of the log was cut off or rewritten` };
+      if (!at || at.hash !== opts.head.hash)
+        return {
+          ok: false,
+          brokenAtLine: entries.length + 1,
+          reason: `entry ${opts.head.seq} is missing or different: the tail of the log was cut off or rewritten`,
+        };
     }
     return { ok: true };
   }
@@ -150,7 +174,11 @@ export class AuditLog {
     const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
     const parsed: AuditEntry[] = [];
     for (let i = 0; i < lines.length; i++) {
-      try { parsed.push(JSON.parse(lines[i] as string) as AuditEntry); } catch { return { ok: false, brokenAtLine: i + 1 }; }
+      try {
+        parsed.push(JSON.parse(lines[i] as string) as AuditEntry);
+      } catch {
+        return { ok: false, brokenAtLine: i + 1 };
+      }
     }
     return AuditLog.verifyEntries(parsed, opts);
   }

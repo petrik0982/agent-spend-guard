@@ -20,7 +20,10 @@ export default defineConfig({
        * (stryker.config.json, docs/MUTATION-LEDGER.md).
        */
       thresholds: {
-        lines: 95, branches: 85, functions: 95, statements: 92,
+        lines: 95,
+        branches: 85,
+        functions: 95,
+        statements: 92,
       },
     },
   },

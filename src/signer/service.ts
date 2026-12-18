@@ -21,10 +21,16 @@ export function tokenMatches(token: string, expectedSha256: string): boolean {
  * Signer-side policy: only what a signer can know from the signed message itself.
  * Host rules need the request URL, which the signer never sees; enforce those in the agent-side SpendGuard.
  */
-export type SignerPolicy = Omit<GuardPolicy, "allowedHosts" | "blockedHosts" | "requireHttps" | "allowInsecureLocalhost" | "requireResourceHostMatch">;
+export type SignerPolicy = Omit<
+  GuardPolicy,
+  "allowedHosts" | "blockedHosts" | "requireHttps" | "allowInsecureLocalhost" | "requireResourceHostMatch"
+>;
 
 /** Who is asking, for the audit log. Both parts are optional (library use has neither). */
-export interface RequestContext { requestId?: string; ip?: string }
+export interface RequestContext {
+  requestId?: string;
+  ip?: string;
+}
 
 /** What a bearer token may do on the admin routes. `admin` can do everything; `halt` can only stop signing; `stats` can only read. */
 export type AdminRole = "admin" | "halt" | "stats";
@@ -80,8 +86,10 @@ export interface SignerOptions {
 const MAX_TOKENS_PER_ROLE = 4;
 function hashList(v: string | string[] | undefined, what: string): string[] {
   const list = v === undefined ? [] : Array.isArray(v) ? v : [v];
-  if (list.length > MAX_TOKENS_PER_ROLE) throw new Error(`${what}: at most ${MAX_TOKENS_PER_ROLE} token hashes (rotation needs two); remove the old ones`);
-  for (const h of list) if (typeof h !== "string" || !/^[0-9a-f]{64}$/.test(h)) throw new Error(`${what} must be a sha256 hex digest (or a list of them)`);
+  if (list.length > MAX_TOKENS_PER_ROLE)
+    throw new Error(`${what}: at most ${MAX_TOKENS_PER_ROLE} token hashes (rotation needs two); remove the old ones`);
+  for (const h of list)
+    if (typeof h !== "string" || !/^[0-9a-f]{64}$/.test(h)) throw new Error(`${what} must be a sha256 hex digest (or a list of them)`);
   return list;
 }
 
@@ -105,7 +113,8 @@ export class SignerService {
     const owners = new Map<string, string>(); // one hash, one owner: a token that opens two doors is a mistake
     const claim = (h: string, owner: string) => {
       const prev = owners.get(h);
-      if (prev) throw new Error(`the same token hash is used by ${prev} and ${owner}; every token must belong to exactly one role or agent`);
+      if (prev)
+        throw new Error(`the same token hash is used by ${prev} and ${owner}; every token must belong to exactly one role or agent`);
       owners.set(h, owner);
     };
     for (const role of ["admin", "halt", "stats"] as const) for (const h of this.roleTokens[role]) claim(h, `the ${role} role`);
@@ -116,23 +125,40 @@ export class SignerService {
       for (const h of tokens) claim(h, `agent ${id}`);
       this.agentTokens.set(id, tokens);
       assertKnownKeys(a, AGENT_KEYS, `agent ${id}`);
-      if (a.allowAnyPayee !== undefined && typeof a.allowAnyPayee !== "boolean") throw new Error(`agent ${id}: allowAnyPayee must be true or false`);
+      if (a.allowAnyPayee !== undefined && typeof a.allowAnyPayee !== "boolean")
+        throw new Error(`agent ${id}: allowAnyPayee must be true or false`);
       const p = a.policy as Record<string, unknown>;
       for (const k of ["allowedHosts", "blockedHosts", "requireHttps", "allowInsecureLocalhost", "requireResourceHostMatch"]) {
-        if (k in p) throw new Error(`agent ${id}: "${k}" cannot be enforced by a signer (it never sees URLs); set it on the agent-side SpendGuard`);
+        if (k in p)
+          throw new Error(`agent ${id}: "${k}" cannot be enforced by a signer (it never sees URLs); set it on the agent-side SpendGuard`);
       }
       if (!a.allowAnyPayee && !(Array.isArray(a.policy.allowedPayTo) && a.policy.allowedPayTo.length > 0)) {
-        throw new Error(`agent ${id}: policy.allowedPayTo must list at least one recipient (or set allowAnyPayee: true to accept any recipient, limited by budget only)`);
+        throw new Error(
+          `agent ${id}: policy.allowedPayTo must list at least one recipient (or set allowAnyPayee: true to accept any recipient, limited by budget only)`,
+        );
       }
-      if (p.approveNewPayees) throw new Error(`agent ${id}: "approveNewPayees" is not supported by a signer (there is no human to ask); use payee allow-lists instead`);
-      this.policies.set(id, resolvePolicy({ ...a.policy, requireHttps: false, requireResourceHostMatch: false, duplicateWindowSeconds: a.policy.duplicateWindowSeconds ?? 0 }));
+      if (p.approveNewPayees)
+        throw new Error(
+          `agent ${id}: "approveNewPayees" is not supported by a signer (there is no human to ask); use payee allow-lists instead`,
+        );
+      this.policies.set(
+        id,
+        resolvePolicy({
+          ...a.policy,
+          requireHttps: false,
+          requireResourceHostMatch: false,
+          duplicateWindowSeconds: a.policy.duplicateWindowSeconds ?? 0,
+        }),
+      );
     }
     const ao: AuditOptions = { now: this.now };
     if (opts.auditPath) ao.path = opts.auditPath;
     if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
     if (opts.auditKey !== undefined) ao.key = opts.auditKey;
     this.audit = new AuditLog(ao);
-    const anyPayee = Object.entries(opts.agents).filter(([, a]) => a.allowAnyPayee).map(([id]) => id);
+    const anyPayee = Object.entries(opts.agents)
+      .filter(([, a]) => a.allowAnyPayee)
+      .map(([id]) => id);
     this.audit.append("signer_started", { address: opts.account.address, agents: Object.keys(opts.agents), anyPayee });
     if (anyPayee.length > 0) {
       console.warn(`warning: agent(s) ${anyPayee.join(", ")} may pay any recipient; only the budget limits a compromised agent.`);
@@ -143,7 +169,9 @@ export class SignerService {
     }
   }
 
-  get address(): `0x${string}` { return this.opts.account.address; }
+  get address(): `0x${string}` {
+    return this.opts.account.address;
+  }
 
   /** Resolve a bearer token to an agent id, or undefined. Checks every agent so timing does not reveal which one matched. */
   authenticateAgent(token: string): string | undefined {
@@ -154,10 +182,13 @@ export class SignerService {
   /** The admin role this token has, if any. Every hash is compared, so timing does not reveal which role matched. */
   adminRole(token: string): AdminRole | undefined {
     let found: AdminRole | undefined;
-    for (const role of ["admin", "halt", "stats"] as const) for (const h of this.roleTokens[role]) if (tokenMatches(token, h) && !found) found = role;
+    for (const role of ["admin", "halt", "stats"] as const)
+      for (const h of this.roleTokens[role]) if (tokenMatches(token, h) && !found) found = role;
     return found;
   }
-  isAdmin(token: string): boolean { return this.adminRole(token) === "admin"; }
+  isAdmin(token: string): boolean {
+    return this.adminRole(token) === "admin";
+  }
 
   haltedReason(): string | undefined {
     const f = this.store.getFlag("halted");
@@ -165,8 +196,14 @@ export class SignerService {
     if (this.opts.killSwitchFile && existsSync(this.opts.killSwitchFile)) return `kill switch file ${this.opts.killSwitchFile} exists`;
     return undefined;
   }
-  halt(reason = "manual", ctx: RequestContext & { by?: AdminRole } = {}) { this.store.setFlag("halted", reason); this.audit.append("halted", { reason, ...ctx }); }
-  resume(ctx: RequestContext & { by?: AdminRole } = {}) { this.store.setFlag("halted", undefined); this.audit.append("resumed", { ...ctx }); }
+  halt(reason = "manual", ctx: RequestContext & { by?: AdminRole } = {}) {
+    this.store.setFlag("halted", reason);
+    this.audit.append("halted", { reason, ...ctx });
+  }
+  resume(ctx: RequestContext & { by?: AdminRole } = {}) {
+    this.store.setFlag("halted", undefined);
+    this.audit.append("resumed", { ...ctx });
+  }
 
   stats(agentId?: string) {
     const now = this.now();
@@ -180,9 +217,16 @@ export class SignerService {
         return {
           agent: id,
           assets: (pol?.assets ?? []).map((a) => {
-            const used = recs.filter((r) => r.host === id && r.network === a.network && r.asset.toLowerCase() === a.asset && r.state === "signed").reduce((s, r) => s + BigInt(r.amount), 0n);
+            const used = recs
+              .filter((r) => r.host === id && r.network === a.network && r.asset.toLowerCase() === a.asset && r.state === "signed")
+              .reduce((s, r) => s + BigInt(r.amount), 0n);
             const budget = BigInt(a.dailyBudget);
-            return { symbol: a.symbol, signed24h: formatAtomic(used, a.decimals), dailyBudget: formatAtomic(budget, a.decimals), remaining24h: formatAtomic(budget > used ? budget - used : 0n, a.decimals) };
+            return {
+              symbol: a.symbol,
+              signed24h: formatAtomic(used, a.decimals),
+              dailyBudget: formatAtomic(budget, a.decimals),
+              remaining24h: formatAtomic(budget > used ? budget - used : 0n, a.decimals),
+            };
           }),
         };
       }),
@@ -196,7 +240,11 @@ export class SignerService {
     } catch (e) {
       if (e instanceof SignerDenied) {
         // A refusal stays a refusal even if it cannot be written down.
-        try { this.audit.append("sign_denied", { agent: agentId, code: e.code, message: e.message.slice(0, 200), ...ctx }); } catch { /* see above */ }
+        try {
+          this.audit.append("sign_denied", { agent: agentId, code: e.code, message: e.message.slice(0, 200), ...ctx });
+        } catch {
+          /* see above */
+        }
       }
       throw e;
     }
@@ -219,28 +267,54 @@ export class SignerService {
     const validitySeconds = Number(p.validBefore - nowSec);
 
     const input: PaymentInput = {
-      url: "https://signer.invalid/", network: p.network, asset: p.asset, amount: p.value.toString(), payTo: p.to, scheme: "exact",
+      url: "https://signer.invalid/",
+      network: p.network,
+      asset: p.asset,
+      amount: p.value.toString(),
+      payTo: p.to,
+      scheme: "exact",
       maxTimeoutSeconds: validitySeconds,
     };
 
     const needsAll = pol.assets.some((a) => a.totalBudget !== undefined) || pol.approveNewPayees;
     const outcome = this.store.atomically((tx) => {
       if (tx.get(p.nonce)) return { code: "NONCE_REUSED", message: "this nonce was already signed" } as const;
-      const mine = tx.since(needsAll ? 0 : nowMs - DAY_MS).filter((r) => r.host === agentId)
+      const mine = tx
+        .since(needsAll ? 0 : nowMs - DAY_MS)
+        .filter((r) => r.host === agentId)
         // A signature may be settled any time before validBefore and we cannot see the chain: count it for the whole window.
         .map((r) => (r.state === "signed" ? { ...r, expiresAt: Number.MAX_SAFE_INTEGER } : r));
       const d = evaluate(pol, input, { records: mine, now: nowMs });
       if (d.action === "deny") return { code: d.code, message: d.message } as const;
-      if (d.action === "approve") return { code: "APPROVAL_REQUIRED", message: `${d.reason}; the signer has no approver, so the request is refused` } as const;
+      if (d.action === "approve")
+        return { code: "APPROVAL_REQUIRED", message: `${d.reason}; the signer has no approver, so the request is refused` } as const;
       tx.insert({
-        id: p.nonce, createdAt: nowMs, expiresAt: Number(p.validBefore) * 1000, state: "signed", network: p.network, asset: p.asset,
-        amount: input.amount, payTo: p.to, scheme: "exact", host: agentId, url: `agent:${agentId}`,
+        id: p.nonce,
+        createdAt: nowMs,
+        expiresAt: Number(p.validBefore) * 1000,
+        state: "signed",
+        network: p.network,
+        asset: p.asset,
+        amount: input.amount,
+        payTo: p.to,
+        scheme: "exact",
+        host: agentId,
+        url: `agent:${agentId}`,
       });
       return undefined;
     });
     if (outcome) throw new SignerDenied(outcome.code, outcome.message);
 
-    const detail = { ...ctx, agent: agentId, nonce: p.nonce, to: p.to, asset: p.asset, network: p.network, amount: input.amount, validBefore: p.validBefore.toString() };
+    const detail = {
+      ...ctx,
+      agent: agentId,
+      nonce: p.nonce,
+      to: p.to,
+      asset: p.asset,
+      network: p.network,
+      amount: input.amount,
+      validBefore: p.validBefore.toString(),
+    };
     // Write-ahead: the intent is on disk before the key is used. If it cannot be written nothing is signed, so the
     // reservation made above is given back.
     try {
@@ -255,7 +329,15 @@ export class SignerService {
       signature = await this.opts.account.signTypedData(p.typedData);
     } catch (e) {
       this.store.atomically((tx) => tx.update(p.nonce, { state: "failed" }));
-      try { this.audit.append("sign_error", { agent: agentId, nonce: p.nonce, error: e instanceof Error ? e.message.slice(0, 200) : "unknown" }); } catch { /* the denial below is what matters */ }
+      try {
+        this.audit.append("sign_error", {
+          agent: agentId,
+          nonce: p.nonce,
+          error: e instanceof Error ? e.message.slice(0, 200) : "unknown",
+        });
+      } catch {
+        /* the denial below is what matters */
+      }
       throw new SignerDenied("SIGN_ERROR", "signing failed", 500);
     }
     // The signature exists and is counted against the budget. Failing to log the confirmation must not discard it
@@ -265,7 +347,11 @@ export class SignerService {
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
       this.store.setFlag("halted", `audit log unwritable (${err.message.slice(0, 120)}); resume after fixing it`);
-      try { (this.opts.onAuditFailure ?? ((x) => console.error(`signer: ${x.message}`)))(err); } catch { /* keep going */ }
+      try {
+        (this.opts.onAuditFailure ?? ((x) => console.error(`signer: ${x.message}`)))(err);
+      } catch {
+        /* keep going */
+      }
     }
     return signature;
   }

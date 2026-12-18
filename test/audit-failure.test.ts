@@ -26,7 +26,11 @@ afterEach(async () => {
   dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true }));
   vi.restoreAllMocks();
 });
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), "auditfail-")); dirs.push(d); return d; };
+const tmp = () => {
+  const d = mkdtempSync(join(tmpdir(), "auditfail-"));
+  dirs.push(d);
+  return d;
+};
 
 /** Make the log fail for these events only, the way a full disk would: the entry is not written, append() throws. */
 function failOn(log: AuditLog, ...events: string[]) {
@@ -45,9 +49,9 @@ describe("agent side (SpendGuard)", () => {
 
     await expect(r.pay(`${r.server.url}/a`)).rejects.toThrow(/AUDIT_UNAVAILABLE/);
 
-    expect(r.server.paid()).toEqual([]);                    // nothing was signed or sent
+    expect(r.server.paid()).toEqual([]); // nothing was signed or sent
     expect(r.scheme.signed).toHaveLength(0);
-    expect(r.guard.stats().assets[0]?.used24h).toBe("0");   // the failed reservation was released
+    expect(r.guard.stats().assets[0]?.used24h).toBe("0"); // the failed reservation was released
   });
 
   it("a denial is still a denial when the denial itself cannot be logged", async () => {
@@ -64,11 +68,11 @@ describe("agent side (SpendGuard)", () => {
     failOn(r.guard.audit, "payment_settled");
 
     const res = await r.pay(`${r.server.url}/a`);
-    expect(res.status).toBe(200);                           // already paid: the caller gets what was bought
+    expect(res.status).toBe(200); // already paid: the caller gets what was bought
     expect(r.guard.stats().assets[0]?.used24h).toBe("0.1"); // and the spend is on the books
     expect(r.guard.stats().halted).toMatch(/audit log/i);
 
-    vi.restoreAllMocks();                                    // the disk is back, but the guard stays halted until a human resumes
+    vi.restoreAllMocks(); // the disk is back, but the guard stays halted until a human resumes
     await expect(r.pay(`${r.server.url}/b`)).rejects.toThrow(/HALTED/);
     expect(r.server.paid()).toHaveLength(1);
   });
@@ -96,16 +100,44 @@ describe("signer side (SignerService)", () => {
   const account = privateKeyToAccount(generatePrivateKey());
   const TOKEN = "agent-token-" + "a".repeat(24);
   const agents = (): Record<string, SignerAgent> => ({
-    a: { tokenSha256: sha256Hex(TOKEN), policy: { assets: [{ network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, symbol: "USDC", decimals: 6, maxPerPayment: usdc("1"), dailyBudget: usdc("5") }], allowedPayTo: [PAY_TO] } },
+    a: {
+      tokenSha256: sha256Hex(TOKEN),
+      policy: {
+        assets: [
+          {
+            network: BASE_SEPOLIA,
+            asset: USDC_BASE_SEPOLIA,
+            symbol: "USDC",
+            decimals: 6,
+            maxPerPayment: usdc("1"),
+            dailyBudget: usdc("5"),
+          },
+        ],
+        allowedPayTo: [PAY_TO],
+      },
+    },
   });
   const typed = () => ({
     domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA },
-    types: { TransferWithAuthorization: [
-      { name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" },
-      { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" },
-    ] },
+    types: {
+      TransferWithAuthorization: [
+        { name: "from", type: "address" },
+        { name: "to", type: "address" },
+        { name: "value", type: "uint256" },
+        { name: "validAfter", type: "uint256" },
+        { name: "validBefore", type: "uint256" },
+        { name: "nonce", type: "bytes32" },
+      ],
+    },
     primaryType: "TransferWithAuthorization",
-    message: { from: account.address, to: PAY_TO, value: usdc("0.10"), validAfter: String(Math.floor(Date.now() / 1000) - 600), validBefore: String(Math.floor(Date.now() / 1000) + 60), nonce: "0x" + randomBytes(32).toString("hex") },
+    message: {
+      from: account.address,
+      to: PAY_TO,
+      value: usdc("0.10"),
+      validAfter: String(Math.floor(Date.now() / 1000) - 600),
+      validBefore: String(Math.floor(Date.now() / 1000) + 60),
+      nonce: "0x" + randomBytes(32).toString("hex"),
+    },
   });
 
   it("signs nothing when the intent cannot be logged first", async () => {

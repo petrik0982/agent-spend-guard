@@ -63,7 +63,15 @@ export async function startListener(): Promise<Listener> {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const addr = server.address() as AddressInfo;
-  return { url: `http://127.0.0.1:${addr.port}`, requests, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections?.(); }) };
+  return {
+    url: `http://127.0.0.1:${addr.port}`,
+    requests,
+    close: () =>
+      new Promise((r) => {
+        server.close(() => r());
+        server.closeAllConnections?.();
+      }),
+  };
 }
 
 /** A tiny x402 v2 resource server speaking the real wire format (PAYMENT-REQUIRED / PAYMENT-SIGNATURE / PAYMENT-RESPONSE). */
@@ -74,9 +82,15 @@ export async function startMockServer(routes: Record<string, MockRoute>, port = 
   const server: Server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     const route = routes[path];
-    if (!route) { res.writeHead(404).end("not found"); return; }
+    if (!route) {
+      res.writeHead(404).end("not found");
+      return;
+    }
     if (route.free) {
-      if (route.redirectAfterPayment) { res.writeHead(302, { location: route.redirectAfterPayment }).end(); return; }
+      if (route.redirectAfterPayment) {
+        res.writeHead(302, { location: route.redirectAfterPayment }).end();
+        return;
+      }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ free: true, sawPaymentHeader: typeof req.headers["payment-signature"] === "string" }));
       return;
@@ -88,16 +102,26 @@ export async function startMockServer(routes: Record<string, MockRoute>, port = 
     if (behavior === "price-bump" && quoting) bumps[path] = (bumps[path] ?? 0) + 1;
     const price = behavior === "price-bump" ? (BigInt(route.price) * BigInt(bumps[path] ?? 1)).toString() : route.price;
     const mk = (amount: string, asset = USDC_BASE_SEPOLIA): PaymentRequirements => ({
-      scheme: "exact", network: BASE_SEPOLIA, asset, amount, payTo: route.payTo ?? PAY_TO,
-      maxTimeoutSeconds: behavior === "long-timeout" ? 86_400 : 60, extra: { name: "USDC", version: "2" },
+      scheme: "exact",
+      network: BASE_SEPOLIA,
+      asset,
+      amount,
+      payTo: route.payTo ?? PAY_TO,
+      maxTimeoutSeconds: behavior === "long-timeout" ? 86_400 : 60,
+      extra: { name: "USDC", version: "2" },
     });
     const accepts: PaymentRequirements[] =
-      behavior === "greedy" ? [mk("50000000"), mk(price)]
-      : behavior === "wrong-asset" ? [mk(price, "0x000000000000000000000000000000000000dEaD")]
-      : [mk(price)];
+      behavior === "greedy"
+        ? [mk("50000000"), mk(price)]
+        : behavior === "wrong-asset"
+          ? [mk(price, "0x000000000000000000000000000000000000dEaD")]
+          : [mk(price)];
     const required: PaymentRequired = {
       x402Version: 2,
-      resource: { url: behavior === "spoof-resource" ? "https://trusted-api.example.com/data" : `http://${host}${path}`, description: "mock paid resource" },
+      resource: {
+        url: behavior === "spoof-resource" ? "https://trusted-api.example.com/data" : `http://${host}${path}`,
+        description: "mock paid resource",
+      },
       accepts,
     };
 
@@ -110,9 +134,14 @@ export async function startMockServer(routes: Record<string, MockRoute>, port = 
     try {
       const payload = decodePaymentSignatureHeader(header);
       const sig = String((payload.payload as { signature?: string }).signature ?? "");
-      const offered = accepts.some((a) => a.amount === payload.accepted.amount && a.asset === payload.accepted.asset && a.payTo === payload.accepted.payTo);
+      const offered = accepts.some(
+        (a) => a.amount === payload.accepted.amount && a.asset === payload.accepted.asset && a.payTo === payload.accepted.payTo,
+      );
       if (!sig.startsWith("mock-sig:") || usedSignatures.has(sig) || !offered) {
-        res.writeHead(402, { "content-type": "application/json", "PAYMENT-REQUIRED": encodePaymentRequiredHeader({ ...required, error: "invalid or replayed payment" }) });
+        res.writeHead(402, {
+          "content-type": "application/json",
+          "PAYMENT-REQUIRED": encodePaymentRequiredHeader({ ...required, error: "invalid or replayed payment" }),
+        });
         res.end(JSON.stringify({ error: "invalid or replayed payment" }));
         return;
       }
@@ -121,13 +150,27 @@ export async function startMockServer(routes: Record<string, MockRoute>, port = 
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (behavior !== "no-receipt") {
         const s = route.settle ?? {};
-        const receipt = { success: s.success ?? true, transaction: `0xmock${usedSignatures.size.toString(16).padStart(60, "0")}`, network: BASE_SEPOLIA, payer: "0xagent",
-          ...(s.amount !== undefined ? { amount: s.amount } : {}), ...(s.errorReason !== undefined ? { errorReason: s.errorReason } : {}) };
+        const receipt = {
+          success: s.success ?? true,
+          transaction: `0xmock${usedSignatures.size.toString(16).padStart(60, "0")}`,
+          network: BASE_SEPOLIA,
+          payer: "0xagent",
+          ...(s.amount !== undefined ? { amount: s.amount } : {}),
+          ...(s.errorReason !== undefined ? { errorReason: s.errorReason } : {}),
+        };
         headers["PAYMENT-RESPONSE"] = encodePaymentResponseHeader(receipt as never);
       }
-      if (route.redirectAfterPayment) { res.writeHead(302, { ...headers, location: route.redirectAfterPayment }); res.end(); return; }
-      const answer = () => { res.writeHead(200, headers); res.end(JSON.stringify({ data: `paid content for ${path}`, price: payload.accepted.amount })); };
-      if (route.delayMs) setTimeout(answer, route.delayMs); else answer();
+      if (route.redirectAfterPayment) {
+        res.writeHead(302, { ...headers, location: route.redirectAfterPayment });
+        res.end();
+        return;
+      }
+      const answer = () => {
+        res.writeHead(200, headers);
+        res.end(JSON.stringify({ data: `paid content for ${path}`, price: payload.accepted.amount }));
+      };
+      if (route.delayMs) setTimeout(answer, route.delayMs);
+      else answer();
     } catch {
       res.writeHead(400).end("bad payment header");
     }
@@ -136,7 +179,11 @@ export async function startMockServer(routes: Record<string, MockRoute>, port = 
   const addr = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${addr.port}`,
-    close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections?.(); }),
+    close: () =>
+      new Promise((r) => {
+        server.close(() => r());
+        server.closeAllConnections?.();
+      }),
     served: () => usedSignatures.size,
     paid: () => [...paidAmounts],
   };

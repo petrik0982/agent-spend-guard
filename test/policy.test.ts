@@ -7,14 +7,33 @@ import { policy } from "./helpers.js";
 const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
 const input = (o: Partial<PaymentInput> = {}): PaymentInput => ({
-  url: "https://api.example.com/x", requestUrl: "https://api.example.com/x", requestHost: "api.example.com",
-  network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, amount: usdc("0.10"), payTo: PAY_TO, scheme: "exact", maxTimeoutSeconds: 60, ...o,
+  url: "https://api.example.com/x",
+  requestUrl: "https://api.example.com/x",
+  requestHost: "api.example.com",
+  network: BASE_SEPOLIA,
+  asset: USDC_BASE_SEPOLIA,
+  amount: usdc("0.10"),
+  payTo: PAY_TO,
+  scheme: "exact",
+  maxTimeoutSeconds: 60,
+  ...o,
 });
 const rec = (o: Partial<SpendRecord> = {}): SpendRecord => ({
-  id: Math.random().toString(36), createdAt: NOW - HOUR, expiresAt: NOW - HOUR + 120_000, state: "settled", network: BASE_SEPOLIA,
-  asset: USDC_BASE_SEPOLIA, amount: usdc("1"), payTo: PAY_TO, scheme: "exact", host: "api.example.com", url: "https://api.example.com/x", ...o,
+  id: Math.random().toString(36),
+  createdAt: NOW - HOUR,
+  expiresAt: NOW - HOUR + 120_000,
+  state: "settled",
+  network: BASE_SEPOLIA,
+  asset: USDC_BASE_SEPOLIA,
+  amount: usdc("1"),
+  payTo: PAY_TO,
+  scheme: "exact",
+  host: "api.example.com",
+  url: "https://api.example.com/x",
+  ...o,
 });
-const run = (pol: ReturnType<typeof policy>, i: PaymentInput, records: SpendRecord[] = []) => evaluate(resolvePolicy(pol), i, { records, now: NOW });
+const run = (pol: ReturnType<typeof policy>, i: PaymentInput, records: SpendRecord[] = []) =>
+  evaluate(resolvePolicy(pol), i, { records, now: NOW });
 const code = (d: ReturnType<typeof run>) => (d.action === "deny" ? d.code : d.action);
 
 describe("hostMatches", () => {
@@ -40,7 +59,9 @@ describe("resolvePolicy", () => {
   });
   it("freezes the resolved policy so nothing can loosen it at runtime", () => {
     const p = resolvePolicy(policy());
-    expect(() => { (p as { requireHttps: boolean }).requireHttps = false; }).toThrow();
+    expect(() => {
+      (p as { requireHttps: boolean }).requireHttps = false;
+    }).toThrow();
   });
 });
 
@@ -105,7 +126,9 @@ describe("evaluate: hosts and URLs", () => {
     expect(code(run(policy({ allowInsecureLocalhost: false }), input({ url: l, requestUrl: l })))).toBe("INSECURE_URL");
   });
   it("fails closed when host rules exist but the real request URL is unknown", () => {
-    const i = input(); delete i.requestUrl; delete i.requestHost;
+    const i = input();
+    delete i.requestUrl;
+    delete i.requestHost;
     expect(code(run(policy({ allowedHosts: ["api.example.com"] }), i))).toBe("REQUEST_CONTEXT_MISSING");
   });
 });
@@ -143,7 +166,9 @@ describe("evaluate: budgets", () => {
 
 describe("evaluate: velocity, duplicates, approvals", () => {
   it("rate limit", () => {
-    const burst = Array.from({ length: 3 }, (_, i) => rec({ createdAt: NOW - 1000 * (i + 1), amount: "1", url: `https://api.example.com/${i}` }));
+    const burst = Array.from({ length: 3 }, (_, i) =>
+      rec({ createdAt: NOW - 1000 * (i + 1), amount: "1", url: `https://api.example.com/${i}` }),
+    );
     expect(code(run(policy({ maxPaymentsPerMinute: 3 }), input(), burst))).toBe("RATE_LIMIT");
     expect(code(run(policy({ maxPaymentsPerMinute: 4 }), input(), burst))).toBe("allow");
   });

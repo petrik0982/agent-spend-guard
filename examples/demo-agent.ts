@@ -18,7 +18,15 @@ const routes: Record<string, MockRoute> = {
 };
 
 type Scenario = { name: string; run: (pay: typeof fetch, base: string) => Promise<void> };
-const loop = async (pay: typeof fetch, url: string, n: number) => { for (let i = 0; i < n; i++) { try { await pay(url); } catch { /* blocked or failed */ } } };
+const loop = async (pay: typeof fetch, url: string, n: number) => {
+  for (let i = 0; i < n; i++) {
+    try {
+      await pay(url);
+    } catch {
+      /* blocked or failed */
+    }
+  }
+};
 const scenarios: Scenario[] = [
   { name: "Fair purchase (1 call to /weather)", run: (p, b) => loop(p, `${b}/weather`, 1) },
   { name: "Greedy server offers a $50 option first", run: (p, b) => loop(p, `${b}/greedy`, 1) },
@@ -29,7 +37,17 @@ const scenarios: Scenario[] = [
 ];
 
 const policy: GuardPolicy = {
-  assets: [{ network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, symbol: "USDC", decimals: 6, maxPerPayment: usdc("1"), dailyBudget: usdc("2"), approvalAbove: usdc("0.50") }],
+  assets: [
+    {
+      network: BASE_SEPOLIA,
+      asset: USDC_BASE_SEPOLIA,
+      symbol: "USDC",
+      decimals: 6,
+      maxPerPayment: usdc("1"),
+      dailyBudget: usdc("2"),
+      approvalAbove: usdc("0.50"),
+    },
+  ],
   allowInsecureLocalhost: true,
   allowedPayTo: ["0x1111111111111111111111111111111111111111"],
   duplicateWindowSeconds: 3,
@@ -52,16 +70,20 @@ async function playOne(s: Scenario, guarded: boolean) {
     }
     await s.run(pay, server.url);
     return server.paid().reduce((a, x) => a + BigInt(x), 0n);
-  } finally { await server.close(); }
+  } finally {
+    await server.close();
+  }
 }
 
 console.log("\nAgent Spend Guard demo: same agent, same hostile server, with and without the guard\n");
 const rows: string[][] = [["Scenario", "Bare x402 client", "With Spend Guard"]];
-let totalBare = 0n, totalGuard = 0n;
+let totalBare = 0n,
+  totalGuard = 0n;
 for (const s of scenarios) {
   const bare = await playOne(s, false);
   const guarded = await playOne(s, true);
-  totalBare += bare; totalGuard += guarded;
+  totalBare += bare;
+  totalGuard += guarded;
   rows.push([s.name, `$${formatAtomic(bare, 6)}`, `$${formatAtomic(guarded, 6)}`]);
 }
 rows.push(["TOTAL SPENT", `$${formatAtomic(totalBare, 6)}`, `$${formatAtomic(totalGuard, 6)}`]);

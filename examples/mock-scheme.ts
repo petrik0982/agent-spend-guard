@@ -13,9 +13,14 @@ export class MockExactScheme implements SchemeNetworkClient {
   failNext = 0;
   /** Like the real EVM scheme, recognise USDC on Base Sepolia as a "default asset" so the SDK's own spend controls apply to it. */
   findDefaultAsset = (asset: string, network: string) =>
-    network === "eip155:84532" && asset.toLowerCase() === "0x036cbd53842c5426634e7929541ec2318f3dcf7e" ? { asset, decimals: 6, symbol: "USDC" } : undefined;
+    network === "eip155:84532" && asset.toLowerCase() === "0x036cbd53842c5426634e7929541ec2318f3dcf7e"
+      ? { asset, decimals: 6, symbol: "USDC" }
+      : undefined;
   async createPaymentPayload(x402Version: number, req: PaymentRequirements) {
-    if (this.failNext > 0) { this.failNext--; throw new Error("mock signer unavailable"); }
+    if (this.failNext > 0) {
+      this.failNext--;
+      throw new Error("mock signer unavailable");
+    }
     this.signed.push(req);
     return { x402Version, payload: { signature: `mock-sig:${randomUUID()}`, amount: req.amount, payTo: req.payTo } };
   }

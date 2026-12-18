@@ -28,12 +28,17 @@ const client = new x402Client().register("eip155:84532", new ExactEvmScheme(sign
 
 const guard = new SpendGuard({
   policy: {
-    assets: [{
-      network: "eip155:84532",
-      asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", // USDC on Base Sepolia
-      symbol: "USDC", decimals: 6,
-      maxPerPayment: usdc("0.25"), dailyBudget: usdc("2"), approvalAbove: usdc("0.10"),
-    }],
+    assets: [
+      {
+        network: "eip155:84532",
+        asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", // USDC on Base Sepolia
+        symbol: "USDC",
+        decimals: 6,
+        maxPerPayment: usdc("0.25"),
+        dailyBudget: usdc("2"),
+        approvalAbove: usdc("0.10"),
+      },
+    ],
     allowedHosts: [new URL(url).hostname],
     allowedPayTo: [process.env.RECEIVER_ADDRESS ?? ""].filter(Boolean), // set RECEIVER_ADDRESS to the address that should be paid
   },

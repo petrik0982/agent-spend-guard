@@ -32,6 +32,10 @@ someone else's unrelated project.
 
 - **P12:** token lists for rotation without downtime (agents and admin, up to 4 hashes each); narrow `haltTokenSha256` (can only stop signing) and `statsTokenSha256` (read-only) roles; start-up refuses a token hash shared by two owners; `x-request-id` on every response and request id plus caller address in the audit entries a request causes, with the role on `halted`/`resumed`. Existing configs keep working unchanged. `halted`/`resumed` entries now carry extra fields.
 
+### Changed (tooling)
+
+- **P14:** ESLint (type-aware: floating promises, misused promises, `any`, exhaustive switches) and Prettier run in CI; the tooling lives in `tools/` with its own lockfile so it never enters the signer image. Stricter `tsconfig` (`exactOptionalPropertyTypes`, `noUnusedLocals/Parameters`, `noImplicitReturns`, `noImplicitOverride`, `isolatedModules`). The whole code base was reformatted once (no behaviour change; 299 tests unchanged). The signer's HTTP handler can no longer turn a failure while answering into an unhandled rejection.
+
 ### Fixed
 
 - **P9 (part 1):** an audit log that cannot be written no longer produces undefined behaviour. The signer writes `sign_authorized` before it signs (new event; `signed` is now the confirmation). Before a signature: refuse with `AUDIT_UNAVAILABLE`. After one: keep the result, keep counting it, halt, call `onAuditFailure`. `AuditLog.append` throws `AuditWriteError` and refuses to append after a torn last line. BREAKING for log consumers: new event `sign_authorized`, and a guard or signer may now halt itself.
