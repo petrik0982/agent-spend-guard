@@ -5,7 +5,7 @@
  *   tsx src/signer/cli.ts serve --config signer.config.json   run the signer
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createSignerServer } from "./server.js";
@@ -31,6 +31,14 @@ if (cmd === "keygen") {
     listen?: { host?: string; port?: number }; keyFile?: string; dbPath?: string; auditPath?: string; killSwitchFile?: string;
     adminTokenSha256: string; agents: Record<string, SignerAgent>;
   };
+  // Startup self-checks. They only warn: refusing to start would turn a hardening hint into an outage, and a
+  // wrong guess here (rootless containers, odd mounts) must not block someone who knows their setup.
+  if (typeof process.getuid === "function" && process.getuid() === 0) {
+    console.warn("warning: the signer runs as root. Use the provided image (user \"node\") or another unprivileged account.");
+  }
+  if (cfg.keyFile && existsSync(cfg.keyFile) && process.platform !== "win32" && (statSync(cfg.keyFile).mode & 0o077) !== 0) {
+    console.warn(`warning: ${cfg.keyFile} is readable by group or others; run chmod 600 on it.`);
+  }
   const key = (process.env.SIGNER_PRIVATE_KEY ?? (cfg.keyFile ? readFileSync(cfg.keyFile, "utf8") : "")).trim();
   if (!/^0x[0-9a-fA-F]{64}$/.test(key)) { console.error("no valid private key: set SIGNER_PRIVATE_KEY or keyFile"); process.exit(1); }
   const account = privateKeyToAccount(key as `0x${string}`);
