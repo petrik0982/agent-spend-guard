@@ -1,0 +1,32 @@
+name: mutation
+
+# Mutation testing breaks the code on purpose and checks that a test notices (see docs/MUTATION-LEDGER.md).
+# It is slow, so it runs once a day and on demand, not on every pull request.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stryker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Stryker is installed here and not in package.json: its dependency tree carries advisories that would
+      # otherwise end up in every consumer's and every container's dependency list.
+      - run: npm i --no-save @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0 @stryker-mutator/typescript-checker@10.2.0
+      - run: npx stryker run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-report
+          path: reports/mutation
