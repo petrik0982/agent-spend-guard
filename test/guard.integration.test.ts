@@ -253,13 +253,13 @@ describe("persistence", () => {
   });
   it("halt flag persists in the store", async () => {
     const db = join(tmp(), "spend.db");
-    const a = new SpendGuard({ policy: policy(), store: new SqliteStore(db) });
+    const a = new SpendGuard({ policy: policy(), store: new SqliteStore(db), allowAnyHost: true, allowAnyPayee: true });
     a.halt("compromise");
-    const b = new SpendGuard({ policy: policy(), store: new SqliteStore(db) });
+    const b = new SpendGuard({ policy: policy(), store: new SqliteStore(db), allowAnyHost: true, allowAnyPayee: true });
     expect(b.haltedReason()).toBe("compromise");
   });
   it("store is optional; the memory store is the default", () => {
-    const g = new SpendGuard({ policy: policy(), store: new MemoryStore() });
+    const g = new SpendGuard({ policy: policy(), store: new MemoryStore(), allowAnyHost: true, allowAnyPayee: true });
     expect(g.stats().assets[0]?.used24h).toBe("0");
   });
 });
@@ -271,7 +271,7 @@ describe("official SDK compatibility", () => {
     try {
       const scheme = new MockExactScheme();
       const client = new x402Client().register(BASE_SEPOLIA, scheme).setSpendControls({ maxAmountPerPayment: "$0.10" });
-      new SpendGuard({ policy: policy() }).attach(client);
+      new SpendGuard({ policy: policy(), allowAnyHost: true, allowAnyPayee: true }).attach(client);
       await expect(wrapFetchWithPayment(fetch, client)(`${server.url}/w`)).rejects.toThrow();
       expect(scheme.signed).toHaveLength(0);
     } finally { await server.close(); }

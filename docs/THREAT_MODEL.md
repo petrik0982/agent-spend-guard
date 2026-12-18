@@ -33,7 +33,7 @@ Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to
 | 1 | Server lists a huge option first | options filtered by policy; per-payment cap | attack A1; `policy.test.ts` | none known |
 | 2 | Agent loops on one URL | duplicate window; rate limit; daily budget | A2, A9; `guard.integration.test.ts` | a loop slower than the window is stopped only by rate and budget |
 | 3 | Price rises call by call | per-payment cap; approval above a threshold | A3 | within the cap it is paid |
-| 4 | Prompt-injected agent pays a new address | payee allow-list (guard and signer); new-payee approval (guard only) | A4; `hardening.test.ts` P2 | without an allow-list any payee is allowed by the guard |
+| 4 | Prompt-injected agent pays a new address | payee allow-list (guard and signer, both required unless an explicit `allowAnyPayee`); new-payee approval (guard only) | A4; `hardening.test.ts` P2; `strict-allowlists.test.ts` | an operator who passes `allowAnyPayee` accepts this; too-wide patterns are not judged |
 | 5 | Server asks for a signature valid for 24 h | `maxTimeoutSeconds` | A5; `policy.test.ts` | none known |
 | 6 | Server claims another host in its 402 | request host comes from the real request; mismatch check | A6; `guard.integration.test.ts` | needs `guard.fetch()` |
 | 7 | Block-list bypass by spelling (`evil.com.`, case) | host normalisation | `hardening.test.ts` P1 (300 seeded cases) | patterns without `*.` do not cover subdomains (documented) |

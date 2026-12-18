@@ -44,7 +44,7 @@ async function playOne(s: Scenario, guarded: boolean) {
     let pay: typeof fetch;
     if (guarded) {
       // approver: this demo has no human, so anything needing approval is refused
-      const guard = new SpendGuard({ policy, approver: () => false });
+      const guard = new SpendGuard({ policy, approver: () => false, allowAnyHost: true, allowAnyPayee: true });
       guard.attach(client);
       pay = guard.fetch(fetch, (f) => wrapFetchWithPayment(f, client));
     } else {

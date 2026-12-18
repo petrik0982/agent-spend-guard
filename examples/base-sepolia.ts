@@ -35,7 +35,9 @@ const guard = new SpendGuard({
       maxPerPayment: usdc("0.25"), dailyBudget: usdc("2"), approvalAbove: usdc("0.10"),
     }],
     allowedHosts: [new URL(url).hostname],
+    allowedPayTo: [process.env.RECEIVER_ADDRESS ?? ""].filter(Boolean), // set RECEIVER_ADDRESS to the address that should be paid
   },
+  allowAnyPayee: !process.env.RECEIVER_ADDRESS, // without it, accept any recipient (testnet demo only)
   store: new SqliteStore(process.env.GUARD_DB ?? "./data/spend.db"),
   auditPath: process.env.GUARD_AUDIT ?? "./data/audit.jsonl",
   killSwitchFile: "./data/STOP",

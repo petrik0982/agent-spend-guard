@@ -63,7 +63,8 @@ async function play(s: Scenario, guarded: boolean) {
     let guard: SpendGuard | undefined;
     let pay: typeof fetch;
     if (guarded) {
-      guard = new SpendGuard({ policy, approver: () => false });
+      // Open lists on purpose: attacks A1 to A10 are about amounts, loops and who gets asked, not about allow-lists.
+      guard = new SpendGuard({ policy, approver: () => false, allowAnyHost: true, allowAnyPayee: true });
       guard.attach(client);
       pay = guard.fetch(fetch, (f) => wrapFetchWithPayment(f, client));
     } else pay = wrapFetchWithPayment(fetch, client);

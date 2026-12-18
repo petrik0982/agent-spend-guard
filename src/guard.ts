@@ -18,6 +18,14 @@ export interface GuardOptions {
   /** Where to write the tamper-evident audit log (JSON lines). Omit for memory only. */
   auditPath?: string;
   onAuditEvent?: AuditOptions["onEvent"];
+  /**
+   * The guard refuses to start with an empty `policy.allowedHosts` or `policy.allowedPayTo`: a guard that will pay any
+   * server or any recipient only limits amounts. Say so explicitly if that is what you want. The choice is written to
+   * the audit log. (`approveNewPayees` together with `allowAnyPayee` is the "learn who we pay" mode: every new
+   * recipient needs a human.)
+   */
+  allowAnyHost?: boolean;
+  allowAnyPayee?: boolean;
   /** Secret (at least 32 bytes) that turns the audit chain into an HMAC chain; see AuditOptions.key. */
   auditKey?: AuditOptions["key"];
   /**
@@ -50,6 +58,12 @@ export class SpendGuard {
 
   constructor(private opts: GuardOptions) {
     this.policy = resolvePolicy(opts.policy);
+    if (!this.policy.allowedHosts?.length && !opts.allowAnyHost) {
+      throw new Error("policy.allowedHosts must list at least one host (patterns like \"api.example.com\" or \"*.example.com\"), or pass allowAnyHost: true to let the agent pay any server, limited by amounts only");
+    }
+    if (!this.policy.allowedPayTo?.length && !opts.allowAnyPayee) {
+      throw new Error("policy.allowedPayTo must list at least one recipient address, or pass allowAnyPayee: true to let the agent pay any recipient, limited by amounts only (combine with approveNewPayees to have a human confirm each new one)");
+    }
     this.store = opts.store ?? new MemoryStore();
     this.now = opts.now ?? Date.now;
     const ao: AuditOptions = { now: this.now };
@@ -57,7 +71,10 @@ export class SpendGuard {
     if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
     if (opts.auditKey !== undefined) ao.key = opts.auditKey;
     this.audit = new AuditLog(ao);
-    this.audit.append("guard_started", { assets: this.policy.assets.map((a) => `${a.symbol}@${a.network}`) });
+    this.audit.append("guard_started", { assets: this.policy.assets.map((a) => `${a.symbol}@${a.network}`), anyHost: !this.policy.allowedHosts?.length, anyPayee: !this.policy.allowedPayTo?.length });
+    if (!this.policy.allowedHosts?.length || !this.policy.allowedPayTo?.length) {
+      console.warn(`warning: spend guard without ${[!this.policy.allowedHosts?.length && "a host allow-list", !this.policy.allowedPayTo?.length && "a recipient allow-list"].filter(Boolean).join(" and ")}: only amounts and rates limit this agent.`);
+    }
   }
 
   // ---------------------------------------------------------------- integration
