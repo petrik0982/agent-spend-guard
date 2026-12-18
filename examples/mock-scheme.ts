@@ -9,10 +9,13 @@ import type { PaymentRequirements, SchemeNetworkClient } from "@x402/core/types"
 export class MockExactScheme implements SchemeNetworkClient {
   readonly scheme = "exact";
   signed: PaymentRequirements[] = [];
+  /** Make the next N signing attempts throw, as a locked wallet or a dead remote signer would. */
+  failNext = 0;
   /** Like the real EVM scheme, recognise USDC on Base Sepolia as a "default asset" so the SDK's own spend controls apply to it. */
   findDefaultAsset = (asset: string, network: string) =>
     network === "eip155:84532" && asset.toLowerCase() === "0x036cbd53842c5426634e7929541ec2318f3dcf7e" ? { asset, decimals: 6, symbol: "USDC" } : undefined;
   async createPaymentPayload(x402Version: number, req: PaymentRequirements) {
+    if (this.failNext > 0) { this.failNext--; throw new Error("mock signer unavailable"); }
     this.signed.push(req);
     return { x402Version, payload: { signature: `mock-sig:${randomUUID()}`, amount: req.amount, payTo: req.payTo } };
   }
