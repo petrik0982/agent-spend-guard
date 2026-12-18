@@ -28,3 +28,17 @@ the mutation was applied again to the current code, the named test failed, and t
   its survivors will be added here.
 - T6 fails under the mutant as errors, not as overspending: SQLite's snapshot rules refuse the second writer instead
   of letting it through. That still proves the transaction mode matters; it does not prove a real overspend.
+
+## Automatic run (Stryker): first measurement
+
+2026-12-18, `src/policy.ts` only, Stryker 10.2.0 with the vitest runner and the TypeScript checker:
+
+| Mutants | Killed | Timed out | Survived | No coverage | Compile errors | Score |
+|---|---|---|---|---|---|---|
+| 483 | 272 | 2 | 83 | 4 | 122 | 75.9 % |
+
+The 83 survivors are not yet triaged. A first look shows two groups: assertions on message wording that tests do not
+read (low value) and conditions inside `evaluate` such as the "new payee" check (real gaps). Triage, killing tests and
+the equivalent-mutant explanations will be added here. The workflow `mutation.yml` runs every file group daily;
+`stryker.config.json` has no `break` threshold yet, because failing a build on a score nobody has triaged would only
+teach people to ignore it. The target stays 85 % overall and 90 % for `policy`, `typed-data`, `signer/service` and `guard`.
