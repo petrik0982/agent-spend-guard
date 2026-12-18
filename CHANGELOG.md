@@ -5,6 +5,10 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 
 ## [Unreleased]
 
+### Changed (store schema v2)
+- SQLite schema is now version 2. Running totals (settled amount per network and asset, set of paid recipients) make the lifetime budget and the "new recipient" rule independent of history length; the decision reads only the last 24 h of rows. Old files upgrade in place and the totals are computed from their settled rows. `prune()` no longer loses the lifetime memory.
+- Records carry `nonce`, `payer`, `validUntil` (needed by the coming chain check). A file written by v2 is refused by older versions, by design.
+
 ## [0.1.0] - 2026-12-18
 
 First tagged version. Testnet only, not audited by third parties. The package is not on npm; the unscoped name `agent-spend-guard` there belongs to

@@ -2,10 +2,20 @@ import type { SpendRecord } from "./types.js";
 
 export interface StoreTx {
   insert(r: SpendRecord): void;
-  update(id: string, patch: Partial<Pick<SpendRecord, "state" | "txHash" | "amount" | "expiresAt">>): void;
+  update(
+    id: string,
+    patch: Partial<Pick<SpendRecord, "state" | "txHash" | "amount" | "expiresAt" | "nonce" | "payer" | "validUntil">>,
+  ): void;
   get(id: string): SpendRecord | undefined;
   /** All records created at or after `sinceMs`, oldest first. Pass 0 for everything. */
   since(sinceMs: number): SpendRecord[];
+  /**
+   * Everything ever settled for this network and asset, in atomic units, however old. Kept as a running total so that a
+   * lifetime budget does not have to read the whole history on every payment, and so that old rows can be pruned.
+   */
+  settledTotal(network: string, asset: string): bigint;
+  /** True once any payment to this recipient has settled, however long ago. */
+  isKnownPayee(payTo: string): boolean;
 }
 
 export interface SpendStore {
@@ -18,15 +28,30 @@ export interface SpendStore {
 
 export class MemoryStore implements SpendStore {
   private rows = new Map<string, SpendRecord>();
+  private totals = new Map<string, bigint>();
+  private payees = new Set<string>();
+  private settle(r: SpendRecord) {
+    const k = `${r.network}|${r.asset.toLowerCase()}`;
+    this.totals.set(k, (this.totals.get(k) ?? 0n) + BigInt(r.amount));
+    this.payees.add(r.payTo.toLowerCase());
+  }
   private flags = new Map<string, string>();
   atomically<T>(fn: (tx: StoreTx) => T): T {
     // Node runs this synchronously, so nothing can interleave.
     return fn({
-      insert: (r) => void this.rows.set(r.id, { ...r }),
+      insert: (r) => {
+        this.rows.set(r.id, { ...r });
+        if (r.state === "settled") this.settle(r);
+      },
       update: (id, patch) => {
         const r = this.rows.get(id);
-        if (r) Object.assign(r, patch);
+        if (!r) return;
+        const was = r.state;
+        Object.assign(r, patch);
+        if (was !== "settled" && r.state === "settled") this.settle(r); // counted once, at the moment it becomes settled
       },
+      settledTotal: (network, asset) => this.totals.get(`${network}|${asset.toLowerCase()}`) ?? 0n,
+      isKnownPayee: (payTo) => this.payees.has(payTo.toLowerCase()),
       get: (id) => {
         const r = this.rows.get(id);
         return r ? { ...r } : undefined;
