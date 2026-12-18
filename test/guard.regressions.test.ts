@@ -111,19 +111,22 @@ describe("T4: a failed signing attempt gives the budget back", () => {
   });
 });
 
-// T5. Mutant: EXPIRY_GRACE_MS = 60_000 became 0.
-// Hypothesis: a payment that never got a receipt keeps counting as spent until its authorization (60 s here) plus a
-// 60 s grace period has passed, and not a second longer. Checked with an injected clock on both sides of the line.
-describe("T5: an unconfirmed payment counts until validity plus grace has passed", () => {
-  it("counts at +119 s, is released at +121 s", async () => {
+// T5 (rewritten after the audit of 2026-12-18). Old hypothesis: a payment without a receipt stops counting when its authorization
+// has expired (+60 s grace). That released budget for a signature the server may have spent without telling us, so the books
+// forgot real money. New hypothesis: once a signature exists, a payment whose outcome we cannot confirm counts for the full
+// 24 h window (the signer's rule), and not a second longer. Checked with an injected clock on both sides of the line.
+describe("T5: an unconfirmed payment counts for 24 hours", () => {
+  it("counts at +24 h minus 1 s, even long after the authorization expired, and is released at +24 h", async () => {
     let now = 1_800_000_000_000;
     const r = await make({ "/n": { price: usdc("1"), behavior: "no-receipt" } }, policy(), { now: () => now });
     const t0 = now;
     expect((await r.pay(`${r.server.url}/n`)).status).toBe(200);
     expect(events(r, "payment_unconfirmed")).toHaveLength(1);
-    now = t0 + 60_000 + 59_000;
+    now = t0 + 60_000 + 61_000; // validity and grace are over: the old rule released it here
     expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "1" });
-    now = t0 + 60_000 + 61_000;
+    now = t0 + 86_400_000 - 1_000;
+    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "1" });
+    now = t0 + 86_400_000 + 1_000;
     expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "0" });
   });
 });

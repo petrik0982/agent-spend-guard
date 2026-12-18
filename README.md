@@ -172,8 +172,8 @@ docker compose run --rm --build live-remote   # agent container with NO key; als
 | Server asks for a signed authorization valid for a day | max validity (default 300 s) | `TIMEOUT_TOO_LONG` |
 | Amounts like `1e6`, `-5`, `0x10`, `01`, `1.5` | strict integer parsing | `INVALID_AMOUNT` |
 | Token swapped for a worthless/unknown one | asset allow-list | `ASSET_NOT_ALLOWED` |
-| Paid, but no receipt came back | stays counted against the budget until the authorization expires | (audit: `payment_unconfirmed`) |
-| Receipt says `success: false`, or names a smaller amount | **not believed**: the server holds the signed authorization and can spend it anyway. A smaller amount is ignored; a failure keeps the record counted (`disputed`) until the authorization expires, then the budget returns | (audit: `payment_settlement_failed` with `counted: until_expiry`, `payment_settled.claimedAmount`) |
+| Paid, but no receipt came back | stays counted for the full 24 h window (the server may have spent the signature without telling us) | (audit: `payment_unconfirmed`) |
+| Receipt says `success: false`, or names a smaller amount | **not believed**: the server holds the signed authorization and can spend it anyway. A smaller amount is ignored; a failure keeps the record counted (`disputed`) for the full 24 h window | (audit: `payment_settlement_failed` with `counted: 24h`, `payment_settled.claimedAmount`) |
 | Approver is down or slow | denied, not allowed | `APPROVAL_DENIED`, `APPROVAL_TIMEOUT` |
 | Something is wrong, stop everything now | `guard.halt()` or create the kill-switch file | `HALTED` |
 | Someone edits the log afterwards | SHA-256 hash chain, `AuditLog.verifyFile(path)` | n/a |

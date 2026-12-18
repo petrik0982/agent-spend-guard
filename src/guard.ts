@@ -426,7 +426,10 @@ export class SpendGuard {
       this.byNonce.set(nonce, id);
     }
     this.signedIds.add(id);
-    this.store.atomically((tx) => tx.update(id, { state: "signed" }));
+    // From here a signature exists. Its validity runs out after a few minutes, but that is not when the danger ends: the
+    // server may submit it to the chain at any moment before then and simply never tell us, so "expired" proves nothing
+    // about whether the money moved. Without a chain check the only safe books are the signer's: it counts for 24 h.
+    this.store.atomically((tx) => tx.update(id, { state: "signed", expiresAt: this.now() + DAY_MS }));
     this.auditAfterMoney("payment_signed", { id });
   }
 
@@ -463,13 +466,13 @@ export class SpendGuard {
         ...(claimed !== undefined && claimed !== r.amount ? { claimedAmount: String(claimed).slice(0, 40) } : {}),
       });
     } else if (settle && !settle.success) {
-      // "Disputed", not "failed": the server may be lying and still hold a spendable authorization. It keeps counting until
-      // it expires; after that nobody can spend it and the budget returns by itself.
+      // "Disputed", not "failed": the server may be lying and may have spent the authorization already. It keeps counting for
+      // the full 24 h window, like every signature in the signer, unless a chain check proves the nonce unused.
       this.store.atomically((tx) => tx.update(id, { state: "disputed" }));
       this.auditAfterMoney("payment_settlement_failed", {
         id,
         reason: (settle.errorReason ?? "unknown").slice(0, 200),
-        counted: "until_expiry",
+        counted: "24h",
       });
     } else {
       // Fail closed: the signed authorization may still be spendable until it expires, so it keeps counting.
