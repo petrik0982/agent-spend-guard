@@ -9,6 +9,9 @@ Node 22.13 or newer.
 ```bash
 npm ci
 npm run typecheck
+npm run tools:install    # once: lint and format tooling lives in tools/ so it never reaches the signer image
+npm run lint
+npm run format:check     # npm run format fixes it
 npm test                 # unit and integration tests (starts a few child processes)
 npm run coverage         # same, with the coverage floor
 npm run attacks          # the 12-scenario attack table; add -- --md to regenerate docs/ATTACKS.md

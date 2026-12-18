@@ -17,15 +17,26 @@ import { afterEach, describe, expect, it } from "vitest";
 import { generatePrivateKey } from "viem/accounts";
 
 const dirs: string[] = [];
-afterEach(() => { dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })); });
+afterEach(() => {
+  dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true }));
+});
 
-interface Report { granted: number; refused: number; errors: number; errorSamples: string[] }
+interface Report {
+  granted: number;
+  refused: number;
+  errors: number;
+  errorSamples: string[];
+}
 
 function worker(db: string, attempts: number, startAt: number, key: string): Promise<Report> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--import", "tsx", join(process.cwd(), "test/support/spend-worker.ts"), db, String(attempts), String(startAt)],
-      { env: { ...process.env, WORKER_KEY: key, NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "", err = "";
+    const child = spawn(
+      process.execPath,
+      ["--import", "tsx", join(process.cwd(), "test/support/spend-worker.ts"), db, String(attempts), String(startAt)],
+      { env: { ...process.env, WORKER_KEY: key, NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let out = "",
+      err = "";
     child.stdout.on("data", (b) => (out += b));
     child.stderr.on("data", (b) => (err += b));
     child.on("close", (code) => {
@@ -37,7 +48,8 @@ function worker(db: string, attempts: number, startAt: number, key: string): Pro
 
 describe("T6: several processes share one budget", () => {
   it("8 processes racing for a 5-signature budget get exactly 5", async () => {
-    const d = mkdtempSync(join(tmpdir(), "mp-")); dirs.push(d);
+    const d = mkdtempSync(join(tmpdir(), "mp-"));
+    dirs.push(d);
     const db = join(d, "shared.db");
     const key = generatePrivateKey();
     // Create the schema once before the race, so the race is about spending and not about CREATE TABLE.
@@ -60,16 +72,24 @@ describe("T6: several processes share one budget", () => {
  */
 describe("opening the same database from many processes at once", () => {
   it("24 simultaneous opens, none fails", async () => {
-    const d = mkdtempSync(join(tmpdir(), "mp-open-")); dirs.push(d);
+    const d = mkdtempSync(join(tmpdir(), "mp-open-"));
+    dirs.push(d);
     const db = join(d, "shared.db");
     const startAt = Date.now() + 3500;
-    const runs = Array.from({ length: 24 }, () => new Promise<string>((resolve) => {
-      const child = spawn(process.execPath, ["--import", "tsx", join(process.cwd(), "test/support/open-worker.ts"), db, String(startAt)],
-        { env: { ...process.env, NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
-      let out = "";
-      child.stdout.on("data", (b) => (out += b));
-      child.on("close", () => resolve(out.trim()));
-    }));
+    const runs = Array.from(
+      { length: 24 },
+      () =>
+        new Promise<string>((resolve) => {
+          const child = spawn(
+            process.execPath,
+            ["--import", "tsx", join(process.cwd(), "test/support/open-worker.ts"), db, String(startAt)],
+            { env: { ...process.env, NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "pipe"] },
+          );
+          let out = "";
+          child.stdout.on("data", (b) => (out += b));
+          child.on("close", () => resolve(out.trim()));
+        }),
+    );
     expect(await Promise.all(runs)).toEqual(Array(24).fill("ok"));
   }, 60_000);
 });

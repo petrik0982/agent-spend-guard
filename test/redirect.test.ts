@@ -18,12 +18,14 @@ let rigs: Rig[] = [];
 let listeners: Listener[] = [];
 afterEach(async () => {
   await Promise.all([...rigs.map((r) => r.server.close()), ...listeners.map((l) => l.close())]);
-  rigs = []; listeners = [];
+  rigs = [];
+  listeners = [];
 });
 
 describe("P11: redirect after payment", () => {
   it("does not hand the signed payment header to another origin, and says so in the audit log", async () => {
-    const other = await startListener(); listeners.push(other);
+    const other = await startListener();
+    listeners.push(other);
     const r = await rig({ "/pay": { price: "1000", redirectAfterPayment: `${other.url}/landing` } }, policy());
     rigs.push(r);
 
@@ -49,7 +51,13 @@ describe("P11: redirect after payment", () => {
   });
 
   it("gives up on a redirect loop instead of following it forever", async () => {
-    const r = await rig({ "/pay": { price: "1000", redirectAfterPayment: "/bounce" }, "/bounce": { price: "0", free: true, redirectAfterPayment: "/bounce" } }, policy());
+    const r = await rig(
+      {
+        "/pay": { price: "1000", redirectAfterPayment: "/bounce" },
+        "/bounce": { price: "0", free: true, redirectAfterPayment: "/bounce" },
+      },
+      policy(),
+    );
     rigs.push(r);
 
     const res = await r.pay(`${r.server.url}/pay`);
@@ -63,7 +71,11 @@ describe("P11: redirect after payment", () => {
     // The redirect handling must not eat a request body on the way (a Request built from a Request consumes it).
     const r = await rig({ "/pay": { price: "1000" } }, policy());
     rigs.push(r);
-    const res = await r.pay(`${r.server.url}/pay`, { method: "POST", body: JSON.stringify({ q: "x" }), headers: { "content-type": "application/json" } });
+    const res = await r.pay(`${r.server.url}/pay`, {
+      method: "POST",
+      body: JSON.stringify({ q: "x" }),
+      headers: { "content-type": "application/json" },
+    });
     expect(res.status).toBe(200);
   });
 });

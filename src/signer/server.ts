@@ -24,7 +24,12 @@ function readBody(req: IncomingMessage, max: number): Promise<string> {
     req.on("data", (c: Buffer) => {
       if (over) return; // discard the rest; the connection is closed after the 413 is sent
       size += c.length;
-      if (size > max) { over = true; chunks.length = 0; reject(new BodyTooLarge()); return; }
+      if (size > max) {
+        over = true;
+        chunks.length = 0;
+        reject(new BodyTooLarge());
+        return;
+      }
       chunks.push(c);
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
@@ -43,7 +48,10 @@ const fail = (res: ServerResponse, status: number, code: string, message: string
  * Minimal JSON/HTTP front for SignerService. Bind it to localhost or a private network only; it is not meant
  * to face the internet. Agent routes need an agent bearer token, admin routes need the admin token.
  */
-export function createSignerServer(svc: SignerService, opts: SignerServerOptions = {}): { server: Server; listen(): Promise<{ url: string }> ; close(): Promise<void> } {
+export function createSignerServer(
+  svc: SignerService,
+  opts: SignerServerOptions = {},
+): { server: Server; listen(): Promise<{ url: string }>; close(): Promise<void> } {
   const maxBody = opts.maxBodyBytes ?? 16 * 1024;
   const maxFails = opts.maxAuthFailuresPerMinute ?? 10;
   const now = opts.now ?? Date.now;
@@ -58,11 +66,14 @@ export function createSignerServer(svc: SignerService, opts: SignerServerOptions
   const locked = (ip: string) => {
     const f = fails.get(ip);
     if (!f) return false;
-    if (now() - f.since > 60_000) { fails.delete(ip); return false; }
+    if (now() - f.since > 60_000) {
+      fails.delete(ip);
+      return false;
+    }
     return f.n >= maxFails;
   };
 
-  const server = createServer(async (req, res) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const ip = req.socket.remoteAddress ?? "unknown";
     // One id per request, returned to the caller and written next to every audit entry the request causes.
     const requestId = randomUUID();
@@ -91,10 +102,15 @@ export function createSignerServer(svc: SignerService, opts: SignerServerOptions
       }
       if (url.pathname === "/v1/sign-typed-data" && req.method === "POST") {
         if (!agent) return fail(res, 403, "FORBIDDEN", "agent token required");
-        if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return fail(res, 415, "BAD_CONTENT_TYPE", "send application/json");
+        if (!String(req.headers["content-type"] ?? "").startsWith("application/json"))
+          return fail(res, 415, "BAD_CONTENT_TYPE", "send application/json");
         const body = await readBody(req, maxBody);
         let parsed: unknown;
-        try { parsed = JSON.parse(body); } catch { return fail(res, 400, "BAD_JSON", "body is not valid JSON"); }
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          return fail(res, 400, "BAD_JSON", "body is not valid JSON");
+        }
         const signature = await svc.signTypedData(agent, parsed, ctx);
         return send(res, 200, { signature });
       }
@@ -124,18 +140,30 @@ export function createSignerServer(svc: SignerService, opts: SignerServerOptions
       if (e instanceof SignerDenied) return fail(res, e.status, e.code, e.message);
       return fail(res, 500, "INTERNAL", "internal error"); // never leak stack traces or key material
     }
+  };
+  // The handler answers its own errors; this catch is only for a failure while answering (a socket that vanished), which
+  // must not become an unhandled rejection, because that would stop the whole signer.
+  const server = createServer((req, res) => {
+    handle(req, res).catch(() => {
+      res.destroy();
+    });
   });
   server.headersTimeout = 10_000;
   server.requestTimeout = 10_000;
 
   return {
     server,
-    listen: () => new Promise((resolve) => {
-      server.listen(opts.port ?? 0, opts.host ?? "127.0.0.1", () => {
-        const a = server.address() as AddressInfo;
-        resolve({ url: `http://${opts.host === "0.0.0.0" ? "127.0.0.1" : (opts.host ?? "127.0.0.1")}:${a.port}` });
-      });
-    }),
-    close: () => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); }),
+    listen: () =>
+      new Promise((resolve) => {
+        server.listen(opts.port ?? 0, opts.host ?? "127.0.0.1", () => {
+          const a = server.address() as AddressInfo;
+          resolve({ url: `http://${opts.host === "0.0.0.0" ? "127.0.0.1" : (opts.host ?? "127.0.0.1")}:${a.port}` });
+        });
+      }),
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      }),
   };
 }

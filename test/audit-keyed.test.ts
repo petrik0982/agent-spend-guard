@@ -20,7 +20,11 @@ import { policy } from "./helpers.js";
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), "auditkey-")); dirs.push(d); return d; };
+const tmp = () => {
+  const d = mkdtempSync(join(tmpdir(), "auditkey-"));
+  dirs.push(d);
+  return d;
+};
 const KEY = "k".repeat(16) + "K".repeat(16) + "0123";
 const OTHER = "z".repeat(40);
 const T0 = Date.UTC(2026, 0, 1);
@@ -53,7 +57,8 @@ describe("the plain chain, measured", () => {
 
 describe("the keyed chain", () => {
   it("verifies with the key, and only with the key", () => {
-    const d = tmp(); const p = join(d, "a.jsonl");
+    const d = tmp();
+    const p = join(d, "a.jsonl");
     honest(p, KEY);
     expect(AuditLog.verifyFile(p, { key: KEY })).toEqual({ ok: true });
     expect(AuditLog.verifyFile(p).ok).toBe(false);
@@ -69,13 +74,15 @@ describe("the keyed chain", () => {
   });
 
   it("never writes the key into the file", () => {
-    const d = tmp(); const p = join(d, "a.jsonl");
+    const d = tmp();
+    const p = join(d, "a.jsonl");
     honest(p, KEY);
     expect(readFileSync(p, "utf8")).not.toContain(KEY);
   });
 
   it("can be reopened and extended with the key, and refuses to open without it", () => {
-    const d = tmp(); const p = join(d, "a.jsonl");
+    const d = tmp();
+    const p = join(d, "a.jsonl");
     honest(p, KEY);
     const again = new AuditLog({ path: p, key: KEY, now: fixedNow });
     again.append("halted", { reason: "test" });
@@ -90,7 +97,8 @@ describe("the keyed chain", () => {
   });
 
   it("detects any single-byte change anywhere in the file (300 seeded mutations)", () => {
-    const d = tmp(); const p = join(d, "a.jsonl");
+    const d = tmp();
+    const p = join(d, "a.jsonl");
     honest(p, KEY);
     const original = readFileSync(p);
     let seed = 20261218; // small deterministic generator so a failure can be replayed
@@ -112,16 +120,17 @@ describe("the keyed chain", () => {
 
 describe("a cut-off tail", () => {
   it("is invisible to the chain alone and visible against a remembered head", () => {
-    const d = tmp(); const p = join(d, "a.jsonl");
+    const d = tmp();
+    const p = join(d, "a.jsonl");
     const log = honest(p, KEY);
-    const head = log.head;                     // what the operator wrote down somewhere else
+    const head = log.head; // what the operator wrote down somewhere else
     log.append("payment_signed", { to: PAY_TO, amount: "7000000" });
     const lines = readFileSync(p, "utf8").split("\n").filter(Boolean);
     writeFileSync(p, lines.slice(0, 3).join("\n") + "\n"); // drop the newest entry
 
-    expect(AuditLog.verifyFile(p, { key: KEY })).toEqual({ ok: true });                 // the chain cannot know
-    expect(AuditLog.verifyFile(p, { key: KEY, head: log.head }).ok).toBe(false);        // the remembered position can
-    expect(AuditLog.verifyFile(p, { key: KEY, head })).toEqual({ ok: true });            // the older position still holds
+    expect(AuditLog.verifyFile(p, { key: KEY })).toEqual({ ok: true }); // the chain cannot know
+    expect(AuditLog.verifyFile(p, { key: KEY, head: log.head }).ok).toBe(false); // the remembered position can
+    expect(AuditLog.verifyFile(p, { key: KEY, head })).toEqual({ ok: true }); // the older position still holds
     const bad = AuditLog.verifyFile(p, { key: KEY, head: log.head });
     expect(bad).toMatchObject({ ok: false, reason: expect.stringMatching(/tail/) });
   });
@@ -131,14 +140,29 @@ describe("signer CLI", () => {
   const cli = (cfg: Record<string, unknown>) => {
     const d = tmp();
     const file = join(d, "signer.config.json");
-    writeFileSync(file, JSON.stringify({
-      listen: { host: "127.0.0.1", port: 0 }, adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)),
-      agents: { a: { tokenSha256: sha256Hex("t".repeat(30)), policy: { assets: policy().assets, allowedPayTo: [PAY_TO] } } },
-      dbPath: join(d, "s.db"), auditPath: join(d, "audit.jsonl"), ...cfg,
-    }));
-    return { d, audit: join(d, "audit.jsonl"), args: ["--import", "tsx", join(process.cwd(), "src/signer/cli.ts"), "serve", "--config", file] };
+    writeFileSync(
+      file,
+      JSON.stringify({
+        listen: { host: "127.0.0.1", port: 0 },
+        adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)),
+        agents: { a: { tokenSha256: sha256Hex("t".repeat(30)), policy: { assets: policy().assets, allowedPayTo: [PAY_TO] } } },
+        dbPath: join(d, "s.db"),
+        auditPath: join(d, "audit.jsonl"),
+        ...cfg,
+      }),
+    );
+    return {
+      d,
+      audit: join(d, "audit.jsonl"),
+      args: ["--import", "tsx", join(process.cwd(), "src/signer/cli.ts"), "serve", "--config", file],
+    };
   };
-  const env = (extra: Record<string, string> = {}) => ({ ...process.env, SIGNER_PRIVATE_KEY: generatePrivateKey(), NODE_NO_WARNINGS: "1", ...extra });
+  const env = (extra: Record<string, string> = {}) => ({
+    ...process.env,
+    SIGNER_PRIVATE_KEY: generatePrivateKey(),
+    NODE_NO_WARNINGS: "1",
+    ...extra,
+  });
 
   it("exits 1 when the variable named by auditKeyEnv is missing or too short", () => {
     const c = cli({ auditKeyEnv: "MY_AUDIT_KEY" });
@@ -157,7 +181,13 @@ describe("signer CLI", () => {
     child.stdout.on("data", (b) => (out += b));
     await new Promise<void>((res, rej) => {
       const t = setTimeout(() => rej(new Error("did not start: " + out)), 15_000);
-      const poll = setInterval(() => { if (/listening on/.test(out)) { clearInterval(poll); clearTimeout(t); res(); } }, 50);
+      const poll = setInterval(() => {
+        if (/listening on/.test(out)) {
+          clearInterval(poll);
+          clearTimeout(t);
+          res();
+        }
+      }, 50);
     });
     child.kill("SIGTERM");
     expect(AuditLog.verifyFile(c.audit, { key })).toEqual({ ok: true });

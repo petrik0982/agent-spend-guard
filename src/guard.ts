@@ -59,10 +59,14 @@ export class SpendGuard {
   constructor(private opts: GuardOptions) {
     this.policy = resolvePolicy(opts.policy);
     if (!this.policy.allowedHosts?.length && !opts.allowAnyHost) {
-      throw new Error("policy.allowedHosts must list at least one host (patterns like \"api.example.com\" or \"*.example.com\"), or pass allowAnyHost: true to let the agent pay any server, limited by amounts only");
+      throw new Error(
+        'policy.allowedHosts must list at least one host (patterns like "api.example.com" or "*.example.com"), or pass allowAnyHost: true to let the agent pay any server, limited by amounts only',
+      );
     }
     if (!this.policy.allowedPayTo?.length && !opts.allowAnyPayee) {
-      throw new Error("policy.allowedPayTo must list at least one recipient address, or pass allowAnyPayee: true to let the agent pay any recipient, limited by amounts only (combine with approveNewPayees to have a human confirm each new one)");
+      throw new Error(
+        "policy.allowedPayTo must list at least one recipient address, or pass allowAnyPayee: true to let the agent pay any recipient, limited by amounts only (combine with approveNewPayees to have a human confirm each new one)",
+      );
     }
     this.store = opts.store ?? new MemoryStore();
     this.now = opts.now ?? Date.now;
@@ -71,9 +75,15 @@ export class SpendGuard {
     if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
     if (opts.auditKey !== undefined) ao.key = opts.auditKey;
     this.audit = new AuditLog(ao);
-    this.audit.append("guard_started", { assets: this.policy.assets.map((a) => `${a.symbol}@${a.network}`), anyHost: !this.policy.allowedHosts?.length, anyPayee: !this.policy.allowedPayTo?.length });
+    this.audit.append("guard_started", {
+      assets: this.policy.assets.map((a) => `${a.symbol}@${a.network}`),
+      anyHost: !this.policy.allowedHosts?.length,
+      anyPayee: !this.policy.allowedPayTo?.length,
+    });
     if (!this.policy.allowedHosts?.length || !this.policy.allowedPayTo?.length) {
-      console.warn(`warning: spend guard without ${[!this.policy.allowedHosts?.length && "a host allow-list", !this.policy.allowedPayTo?.length && "a recipient allow-list"].filter(Boolean).join(" and ")}: only amounts and rates limit this agent.`);
+      console.warn(
+        `warning: spend guard without ${[!this.policy.allowedHosts?.length && "a host allow-list", !this.policy.allowedPayTo?.length && "a recipient allow-list"].filter(Boolean).join(" and ")}: only amounts and rates limit this agent.`,
+      );
     }
   }
 
@@ -82,12 +92,24 @@ export class SpendGuard {
   /** Register the guard on an official x402 client. Call once per client. */
   attach(client: x402Client): this {
     client.registerPolicy((_v, reqs) => {
-      const kept = reqs.filter((r) =>
-        evaluateStateless(this.policy, { url: "", network: r.network, asset: r.asset, amount: r.amount, payTo: r.payTo, scheme: r.scheme, maxTimeoutSeconds: r.maxTimeoutSeconds }).action === "allow",
+      const kept = reqs.filter(
+        (r) =>
+          evaluateStateless(this.policy, {
+            url: "",
+            network: r.network,
+            asset: r.asset,
+            amount: r.amount,
+            payTo: r.payTo,
+            scheme: r.scheme,
+            maxTimeoutSeconds: r.maxTimeoutSeconds,
+          }).action === "allow",
       );
       if (kept.length !== reqs.length) this.audit.append("options_filtered", { offered: reqs.length, kept: kept.length });
       return kept;
     });
+    // The hook types want a Promise. `async` (instead of Promise.resolve) also turns a synchronous throw inside the guard
+    // into a rejection, which is how the SDK expects a failing hook to behave.
+    /* eslint-disable @typescript-eslint/require-await */
     client.onBeforePaymentCreation(async (ctx) => this.beforePayment(ctx.paymentRequired.resource.url, ctx.selectedRequirements));
     client.onAfterPaymentCreation(async (ctx) => this.afterSigned(ctx.paymentRequired.resource.url, ctx.selectedRequirements));
     client.onPaymentCreationFailure(async (ctx) => {
@@ -97,6 +119,7 @@ export class SpendGuard {
       const url = ctx.paymentPayload.resource?.url ?? ctx.paymentRequired?.resource.url ?? "";
       this.afterResponse(url, ctx.requirements, ctx.settleResponse, ctx.error);
     });
+    /* eslint-enable @typescript-eslint/require-await */
     return this;
   }
 
@@ -114,9 +137,7 @@ export class SpendGuard {
       // The paid retry carries a spendable authorization in a custom header. fetch strips Authorization and
       // cookies on a cross-origin redirect but forwards custom headers, so redirects of this one request are
       // followed here by hand and only within the origins the guard already evaluated (audit item P11).
-      const res = hasPaymentHeader(headers)
-        ? await this.followPaidRedirects(base, new Request(input, init), ctx)
-        : await base(input, init);
+      const res = hasPaymentHeader(headers) ? await this.followPaidRedirects(base, new Request(input, init), ctx) : await base(input, init);
       if (ctx && res.url) ctx.finalUrl = res.url;
       return res;
     };
@@ -144,13 +165,16 @@ export class SpendGuard {
       if (![301, 302, 303, 307, 308].includes(res.status) || !location) return res;
       const next = new URL(location, current.url);
       if (!trusted.has(next.origin) || hop >= 5) {
-        this.audit.append("redirect_blocked", { from: new URL(current.url).host, to: next.host, status: res.status, reason: hop >= 5 ? "too many redirects" : "origin not evaluated by the guard" });
+        this.audit.append("redirect_blocked", {
+          from: new URL(current.url).host,
+          to: next.host,
+          status: res.status,
+          reason: hop >= 5 ? "too many redirects" : "origin not evaluated by the guard",
+        });
         return res;
       }
       const toGet = res.status === 303 || ((res.status === 301 || res.status === 302) && current.method === "POST");
-      current = toGet
-        ? new Request(next, { method: "GET", headers: withoutBodyHeaders(spare.headers) })
-        : new Request(next, spare);
+      current = toGet ? new Request(next, { method: "GET", headers: withoutBodyHeaders(spare.headers) }) : new Request(next, spare);
     }
   }
 
@@ -178,9 +202,20 @@ export class SpendGuard {
     return {
       halted: this.haltedReason(),
       assets: this.policy.assets.map((a) => {
-        const mine = recs.filter((r) => r.network === a.network && r.asset.toLowerCase() === a.asset && (r.state === "settled" || ((r.state === "reserved" || r.state === "signed") && now < r.expiresAt)));
+        const mine = recs.filter(
+          (r) =>
+            r.network === a.network &&
+            r.asset.toLowerCase() === a.asset &&
+            (r.state === "settled" || ((r.state === "reserved" || r.state === "signed") && now < r.expiresAt)),
+        );
         const used = mine.reduce((s, r) => s + BigInt(r.amount), 0n);
-        return { symbol: a.symbol, network: a.network, used24h: formatAtomic(used, a.decimals), dailyBudget: formatAtomic(a.dailyBudget, a.decimals), remaining24h: formatAtomic(BigInt(a.dailyBudget) > used ? BigInt(a.dailyBudget) - used : 0n, a.decimals) };
+        return {
+          symbol: a.symbol,
+          network: a.network,
+          used24h: formatAtomic(used, a.decimals),
+          dailyBudget: formatAtomic(a.dailyBudget, a.decimals),
+          remaining24h: formatAtomic(BigInt(a.dailyBudget) > used ? BigInt(a.dailyBudget) - used : 0n, a.decimals),
+        };
       }),
     };
   }
@@ -191,9 +226,20 @@ export class SpendGuard {
     return `${url}|${r.network}|${r.asset.toLowerCase()}|${r.amount}|${r.payTo.toLowerCase()}`;
   }
 
-  private inputFrom(url: string, r: { network: string; asset: string; amount: string; payTo: string; scheme: string; maxTimeoutSeconds: number }): PaymentInput {
+  private inputFrom(
+    url: string,
+    r: { network: string; asset: string; amount: string; payTo: string; scheme: string; maxTimeoutSeconds: number },
+  ): PaymentInput {
     const ctx = this.als.getStore();
-    const input: PaymentInput = { url, network: r.network, asset: r.asset, amount: r.amount, payTo: r.payTo, scheme: r.scheme, maxTimeoutSeconds: r.maxTimeoutSeconds };
+    const input: PaymentInput = {
+      url,
+      network: r.network,
+      asset: r.asset,
+      amount: r.amount,
+      payTo: r.payTo,
+      scheme: r.scheme,
+      maxTimeoutSeconds: r.maxTimeoutSeconds,
+    };
     const actual = ctx?.finalUrl ?? ctx?.requestUrl;
     if (actual) {
       input.requestUrl = actual;
@@ -214,9 +260,19 @@ export class SpendGuard {
     });
   }
 
-  private async beforePayment(url: string, r: { network: string; asset: string; amount: string; payTo: string; scheme: string; maxTimeoutSeconds: number }): Promise<void | { abort: true; reason: string }> {
+  private async beforePayment(
+    url: string,
+    r: { network: string; asset: string; amount: string; payTo: string; scheme: string; maxTimeoutSeconds: number },
+  ): Promise<void | { abort: true; reason: string }> {
     const input = this.inputFrom(url, r);
-    const view = { url, host: input.requestHost ?? parseHttpUrl(url)?.hostname ?? "", payTo: r.payTo, network: r.network, asset: r.asset, amount: r.amount };
+    const view = {
+      url,
+      host: input.requestHost ?? parseHttpUrl(url)?.hostname ?? "",
+      payTo: r.payTo,
+      network: r.network,
+      asset: r.asset,
+      amount: r.amount,
+    };
     let decision = this.decide(input, false);
     let approved = false;
 
@@ -227,12 +283,30 @@ export class SpendGuard {
       if (!this.opts.approver) {
         decision = { action: "deny", code: "NEEDS_APPROVAL_NO_APPROVER", message: `${decision.reason}, and no approver is configured` };
       } else {
-        const req: ApprovalRequest = { id: randomUUID(), reason: decision.reason, url, host: view.host, payTo: r.payTo, network: r.network, asset: r.asset, symbol, amount: r.amount, display };
+        const req: ApprovalRequest = {
+          id: randomUUID(),
+          reason: decision.reason,
+          url,
+          host: view.host,
+          payTo: r.payTo,
+          network: r.network,
+          asset: r.asset,
+          symbol,
+          amount: r.amount,
+          display,
+        };
         if (!this.tryAudit("approval_requested", { id: req.id, ...view, reason: req.reason })) return this.auditUnavailable();
         const verdict = await this.askApprover(req);
         if (!this.tryAudit("approval_" + verdict, { id: req.id })) return this.auditUnavailable();
-        if (verdict === "granted") { approved = true; decision = this.decide(input, true); }
-        else decision = { action: "deny", code: verdict === "timeout" ? "APPROVAL_TIMEOUT" : "APPROVAL_DENIED", message: `human approval ${verdict}` };
+        if (verdict === "granted") {
+          approved = true;
+          decision = this.decide(input, true);
+        } else
+          decision = {
+            action: "deny",
+            code: verdict === "timeout" ? "APPROVAL_TIMEOUT" : "APPROVAL_DENIED",
+            message: `human approval ${verdict}`,
+          };
       }
     }
 
@@ -252,8 +326,17 @@ export class SpendGuard {
       const ok = d.action === "allow" || (d.action === "approve" && approved);
       if (!ok) return d;
       const rec: SpendRecord = {
-        id, createdAt: now, expiresAt: now + r.maxTimeoutSeconds * 1000 + EXPIRY_GRACE_MS, state: "reserved",
-        network: r.network, asset: r.asset, amount: r.amount, payTo: r.payTo, scheme: r.scheme, host: view.host, url: input.requestUrl ?? url,
+        id,
+        createdAt: now,
+        expiresAt: now + r.maxTimeoutSeconds * 1000 + EXPIRY_GRACE_MS,
+        state: "reserved",
+        network: r.network,
+        asset: r.asset,
+        amount: r.amount,
+        payTo: r.payTo,
+        scheme: r.scheme,
+        host: view.host,
+        url: input.requestUrl ?? url,
       };
       tx.insert(rec);
       return d;
@@ -275,11 +358,19 @@ export class SpendGuard {
 
   /** Append, and report whether it worked. Used where the answer is "no" in either case (a denial) or is handled by the caller. */
   private tryAudit(event: string, data: Record<string, unknown>): boolean {
-    try { this.audit.append(event, data); return true; } catch { return false; }
+    try {
+      this.audit.append(event, data);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private auditUnavailable() {
-    return { abort: true as const, reason: "Payment blocked by spend guard [AUDIT_UNAVAILABLE]: the audit log cannot be written, so no payment is signed" };
+    return {
+      abort: true as const,
+      reason: "Payment blocked by spend guard [AUDIT_UNAVAILABLE]: the audit log cannot be written, so no payment is signed",
+    };
   }
 
   /**
@@ -287,10 +378,16 @@ export class SpendGuard {
    * the log, but nothing further may be paid until a human has looked: halt and tell the operator.
    */
   private auditAfterMoney(event: string, data: Record<string, unknown>): void {
-    try { this.audit.append(event, data); } catch (e) {
+    try {
+      this.audit.append(event, data);
+    } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
       this.store.setFlag("halted", `audit log unwritable (${err.message.slice(0, 120)}); resume() after fixing it`);
-      try { (this.opts.onAuditFailure ?? ((x) => console.error(`spend-guard: ${x.message}`)))(err); } catch { /* a broken handler must not hide the payment result */ }
+      try {
+        (this.opts.onAuditFailure ?? ((x) => console.error(`spend-guard: ${x.message}`)))(err);
+      } catch {
+        /* a broken handler must not hide the payment result */
+      }
     }
   }
 
@@ -310,7 +407,12 @@ export class SpendGuard {
     this.auditAfterMoney("payment_failed_before_signing", { id, error: error.slice(0, 200) });
   }
 
-  private afterResponse(url: string, r: { network: string; asset: string; amount: string; payTo: string }, settle: { success: boolean; transaction: string; amount?: string; errorReason?: string } | undefined, error: Error | undefined) {
+  private afterResponse(
+    url: string,
+    r: { network: string; asset: string; amount: string; payTo: string },
+    settle: { success: boolean; transaction: string; amount?: string; errorReason?: string } | undefined,
+    error: Error | undefined,
+  ) {
     const id = this.take(url, r);
     if (!id) return;
     if (settle?.success) {
@@ -341,8 +443,13 @@ export class SpendGuard {
     const timeoutMs = this.opts.approvalTimeoutMs ?? 120_000;
     let timer: NodeJS.Timeout | undefined;
     try {
-      const timeout = new Promise<"timeout">((res) => { timer = setTimeout(() => res("timeout"), timeoutMs); });
-      const ask = (async () => this.opts.approver?.(req))().then((ok) => (ok === true ? ("granted" as const) : ("denied" as const)), () => "denied" as const);
+      const timeout = new Promise<"timeout">((res) => {
+        timer = setTimeout(() => res("timeout"), timeoutMs);
+      });
+      const ask = (async () => this.opts.approver?.(req))().then(
+        (ok) => (ok === true ? ("granted" as const) : ("denied" as const)),
+        () => "denied" as const,
+      );
       return await Promise.race([ask, timeout]);
     } finally {
       if (timer) clearTimeout(timer);

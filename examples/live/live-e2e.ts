@@ -37,18 +37,37 @@ const account = key ? privateKeyToAccount(key) : undefined;
 const agentAddress = (remote?.address ?? account?.address) as `0x${string}`;
 console.log(remote ? `mode: REMOTE SIGNER at ${signerUrl} (no private key in this process)` : "mode: local key in this process");
 const balanceOf = async () =>
-  (await pub.readContract({ address: USDC, abi: parseAbi(["function balanceOf(address) view returns (uint256)"]), functionName: "balanceOf", args: [agentAddress] })) as bigint;
+  pub.readContract({
+    address: USDC,
+    abi: parseAbi(["function balanceOf(address) view returns (uint256)"]),
+    functionName: "balanceOf",
+    args: [agentAddress],
+  });
 
 let failed = 0;
-const check = (name: string, ok: boolean, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  (" + detail + ")" : ""}`); if (!ok) failed++; };
+const check = (name: string, ok: boolean, detail = "") => {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  (" + detail + ")" : ""}`);
+  if (!ok) failed++;
+};
 
 // ---- real resource server ---------------------------------------------------
 const app = express();
-const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: facilitatorUrl })).register(NETWORK, new ExactEvmServerScheme());
-app.use(paymentMiddleware({
-  "GET /cheap": { accepts: [{ scheme: "exact", price: "$0.001", network: NETWORK, payTo: receiver }], description: "cheap resource" },
-  "GET /pricey": { accepts: [{ scheme: "exact", price: "$0.50", network: NETWORK, payTo: receiver }], description: "expensive resource" },
-}, resourceServer));
+const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: facilitatorUrl })).register(
+  NETWORK,
+  new ExactEvmServerScheme(),
+);
+app.use(
+  paymentMiddleware(
+    {
+      "GET /cheap": { accepts: [{ scheme: "exact", price: "$0.001", network: NETWORK, payTo: receiver }], description: "cheap resource" },
+      "GET /pricey": {
+        accepts: [{ scheme: "exact", price: "$0.50", network: NETWORK, payTo: receiver }],
+        description: "expensive resource",
+      },
+    },
+    resourceServer,
+  ),
+);
 app.get("/cheap", (_q, r) => void r.json({ ok: true, what: "cheap" }));
 app.get("/pricey", (_q, r) => void r.json({ ok: true, what: "pricey" }));
 const server = app.listen(port, "127.0.0.1");
@@ -57,24 +76,41 @@ const base = `http://127.0.0.1:${port}`;
 
 // ---- agent with the guard -----------------------------------------------------
 const signer = remote ?? toClientEvmSigner(account!, pub);
-const client = new x402Client().register(NETWORK, new ExactEvmScheme(signer as never));
+const client = new x402Client().register(NETWORK, new ExactEvmScheme(signer));
 const approvals: string[] = [];
 const auditPath = "./data/live-audit.jsonl";
 const guard = new SpendGuard({
   policy: {
-    assets: [{ network: NETWORK, asset: USDC, symbol: "USDC", decimals: 6, maxPerPayment: usdc("1"), dailyBudget: usdc("1"), approvalAbove: usdc("0.10") }],
+    assets: [
+      {
+        network: NETWORK,
+        asset: USDC,
+        symbol: "USDC",
+        decimals: 6,
+        maxPerPayment: usdc("1"),
+        dailyBudget: usdc("1"),
+        approvalAbove: usdc("0.10"),
+      },
+    ],
     allowInsecureLocalhost: true,
     allowedHosts: ["127.0.0.1"],
     allowedPayTo: [receiver],
     duplicateWindowSeconds: 3,
   },
   auditPath,
-  approver: (q) => { approvals.push(q.display); return false; }, // no human in this test: always refuse
+  approver: (q) => {
+    approvals.push(q.display);
+    return false;
+  }, // no human in this test: always refuse
 });
 guard.attach(client);
 const pay = guard.fetch(fetch, (f) => wrapFetchWithPayment(f, client));
 const denied = () => guard.audit.entries.filter((e) => e.event === "payment_denied").map((e) => String(e.data.code));
 const settled = () => guard.audit.entries.filter((e) => e.event === "payment_settled");
+const firstTx = () => {
+  const t = settled()[0]?.data.tx;
+  return typeof t === "string" ? t : "none";
+};
 
 try {
   const before = await balanceOf();
@@ -83,11 +119,15 @@ try {
 
   // 1. fair purchase
   const r1 = await pay(`${base}/cheap`);
-  check("1. cheap resource is paid and delivered", r1.status === 200 && settled().length === 1, `status ${r1.status}, tx ${settled()[0]?.data.tx ?? "none"}`);
+  check("1. cheap resource is paid and delivered", r1.status === 200 && settled().length === 1, `status ${r1.status}, tx ${firstTx()}`);
 
   // 2. immediate repeat looks like a loop
   let loopBlocked = false;
-  try { await pay(`${base}/cheap`); } catch (e) { loopBlocked = /DUPLICATE/.test(String(e)); }
+  try {
+    await pay(`${base}/cheap`);
+  } catch (e) {
+    loopBlocked = /DUPLICATE/.test(String(e));
+  }
   check("2. immediate identical repeat is blocked as a loop", loopBlocked);
 
   // 3. after the window, a legitimate repeat works
@@ -97,12 +137,16 @@ try {
 
   // 4. expensive resource needs a human; the test approver refuses
   let priceyBlocked = false;
-  try { await pay(`${base}/pricey`); } catch (e) { priceyBlocked = /APPROVAL_DENIED/.test(String(e)); }
+  try {
+    await pay(`${base}/pricey`);
+  } catch (e) {
+    priceyBlocked = /APPROVAL_DENIED/.test(String(e));
+  }
   check("4. $0.50 payment is held for approval and refused", priceyBlocked && approvals.length === 1, approvals[0] ?? "");
 
   // 5. hammering with 15 calls: loop control must hold the spend to a couple of payments at most
   const burst = await Promise.allSettled(Array.from({ length: 15 }, () => pay(`${base}/cheap`)));
-  const burstPaid = burst.filter((x) => x.status === "fulfilled" && (x.value as Response).status === 200).length;
+  const burstPaid = burst.filter((x) => x.status === "fulfilled" && x.value.status === 200).length;
   check("5. 15 rapid calls do not become 15 payments", burstPaid <= 1, `${burstPaid} paid`);
 
   // ---- remote-signer only: what can an attacker do who has stolen the agent's token? ------
@@ -111,15 +155,54 @@ try {
     const thief = await createRemoteSigner({ url: signerUrl, token: simToken });
     const nowS = Math.floor(Date.now() / 1000);
     const domain = { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC };
-    const authTypes = { TransferWithAuthorization: [
-      { name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" },
-      { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" }] };
+    const authTypes = {
+      TransferWithAuthorization: [
+        { name: "from", type: "address" },
+        { name: "to", type: "address" },
+        { name: "value", type: "uint256" },
+        { name: "validAfter", type: "uint256" },
+        { name: "validBefore", type: "uint256" },
+        { name: "nonce", type: "bytes32" },
+      ],
+    };
     const nonce = () => `0x${[...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
-    const auth = (to: string, value: bigint) => ({ domain, types: authTypes, primaryType: "TransferWithAuthorization", message: { from: thief.address, to, value, validAfter: BigInt(nowS - 60), validBefore: BigInt(nowS + 60), nonce: nonce() } });
-    const refused = async (fn: () => Promise<unknown>) => { try { await fn(); return undefined; } catch (e) { return e instanceof RemoteSignerError ? e.code : "OTHER"; } };
+    const auth = (to: string, value: bigint) => ({
+      domain,
+      types: authTypes,
+      primaryType: "TransferWithAuthorization",
+      message: { from: thief.address, to, value, validAfter: BigInt(nowS - 60), validBefore: BigInt(nowS + 60), nonce: nonce() },
+    });
+    const refused = async (fn: () => Promise<unknown>) => {
+      try {
+        await fn();
+        return undefined;
+      } catch (e) {
+        return e instanceof RemoteSignerError ? e.code : "OTHER";
+      }
+    };
 
-    const permit = await refused(() => thief.signTypedData({ domain, types: { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] },
-      primaryType: "Permit", message: { owner: thief.address, spender: "0xbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdb", value: 2n ** 256n - 1n, nonce: 0n, deadline: BigInt(nowS + 3600) } }));
+    const permit = await refused(() =>
+      thief.signTypedData({
+        domain,
+        types: {
+          Permit: [
+            { name: "owner", type: "address" },
+            { name: "spender", type: "address" },
+            { name: "value", type: "uint256" },
+            { name: "nonce", type: "uint256" },
+            { name: "deadline", type: "uint256" },
+          ],
+        },
+        primaryType: "Permit",
+        message: {
+          owner: thief.address,
+          spender: "0xbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdb",
+          value: 2n ** 256n - 1n,
+          nonce: 0n,
+          deadline: BigInt(nowS + 3600),
+        },
+      }),
+    );
     check("8. stolen token cannot get an unlimited-spend Permit signed", permit === "TYPE_NOT_ALLOWED", String(permit));
     const toAttacker = await refused(() => thief.signTypedData(auth("0xbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdbAdb", 1000n)));
     check("9. stolen token cannot send to an address outside the allow-list", toAttacker === "PAYEE_NOT_ALLOWED", String(toAttacker));
@@ -127,7 +210,11 @@ try {
     check("10. stolen token cannot exceed the per-payment cap", tooBig === "OVER_PER_PAYMENT", String(tooBig));
     let signed = 0;
     for (let i = 0; i < 30; i++) if ((await refused(() => thief.signTypedData(auth(receiver, 10_000n)))) === undefined) signed++;
-    check("11. 30 valid requests with a stolen token yield at most the $0.05 budget", signed <= 5, `${signed} signatures, $${formatUnits(BigInt(signed) * 10_000n, 6)}`);
+    check(
+      "11. 30 valid requests with a stolen token yield at most the $0.05 budget",
+      signed <= 5,
+      `${signed} signatures, $${formatUnits(BigInt(signed) * 10_000n, 6)}`,
+    );
   }
 
   // ---- proof ---------------------------------------------------------------
@@ -135,7 +222,9 @@ try {
   const after = await balanceOf();
   const spentOnChain = before - after;
   const spentByGuardBooks = settled().reduce((s, e) => s + BigInt(String(e.data.amount)), 0n);
-  console.log(`\nUSDC after: ${formatUnits(after, 6)}   spent on-chain: ${formatUnits(spentOnChain, 6)}   guard's books: ${formatUnits(spentByGuardBooks, 6)}`);
+  console.log(
+    `\nUSDC after: ${formatUnits(after, 6)}   spent on-chain: ${formatUnits(spentOnChain, 6)}   guard's books: ${formatUnits(spentByGuardBooks, 6)}`,
+  );
   check("6. on-chain spend equals what the guard recorded", spentOnChain === spentByGuardBooks, `${spentOnChain} vs ${spentByGuardBooks}`);
   check("7. audit chain verifies", AuditLog.verifyFile(auditPath).ok === true);
   console.log("\ndenied codes:", denied().join(", "));

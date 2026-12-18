@@ -1,0 +1,13 @@
+{
+  "name": "agent-spend-guard-tools",
+  "private": true,
+  "description": "Lint and format tooling, kept apart from the package so that it never reaches the signer image or the published tarball.",
+  "type": "module",
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "eslint": "^10.0.0",
+    "prettier": "^3.0.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.0.0"
+  }
+}

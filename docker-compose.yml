@@ -27,14 +27,14 @@ services:
     build: { context: ., target: signer }
     env_file: [{ path: .signer.env, required: false }]
     volumes: ["./signer-data:/app/signer-data"]
-    ports: ["127.0.0.1:4030:4030"]   # for admin calls from your own machine only
+    ports: ["127.0.0.1:4030:4030"] # for admin calls from your own machine only
     restart: unless-stopped
     # Hardening. Each line removes something the signer never needs, so a compromise has less to work with:
-    read_only: true                  # image filesystem is immutable; only the signer-data volume is writable
+    read_only: true # image filesystem is immutable; only the signer-data volume is writable
     tmpfs: ["/tmp:size=16m,mode=1777"]
-    cap_drop: [ALL]                  # no Linux capabilities (it only listens on a high port)
+    cap_drop: [ALL] # no Linux capabilities (it only listens on a high port)
     security_opt: ["no-new-privileges:true"]
-    pids_limit: 128                  # a fork bomb inside the container cannot take the host down
+    pids_limit: 128 # a fork bomb inside the container cannot take the host down
     mem_limit: 256m
     cpus: 1.0
   live-remote:

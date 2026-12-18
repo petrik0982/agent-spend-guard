@@ -18,15 +18,36 @@ import type { SpendRecord } from "../src/types.js";
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), "mig-")); dirs.push(d); return d; };
+const tmp = () => {
+  const d = mkdtempSync(join(tmpdir(), "mig-"));
+  dirs.push(d);
+  return d;
+};
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 5, 1);
 
 const rec = (id: string, over: Partial<SpendRecord> = {}): SpendRecord => ({
-  id, createdAt: NOW, expiresAt: NOW + 60_000, state: "settled", network: "eip155:84532", asset: "0xasset", amount: "1000",
-  payTo: "0xpayee", scheme: "exact", host: "h.example", url: "https://h.example/x", ...over,
+  id,
+  createdAt: NOW,
+  expiresAt: NOW + 60_000,
+  state: "settled",
+  network: "eip155:84532",
+  asset: "0xasset",
+  amount: "1000",
+  payTo: "0xpayee",
+  scheme: "exact",
+  host: "h.example",
+  url: "https://h.example/x",
+  ...over,
 });
-const version = (path: string) => { const db = new DatabaseSync(path); try { return Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version); } finally { db.close(); } };
+const version = (path: string) => {
+  const db = new DatabaseSync(path);
+  try {
+    return Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+  } finally {
+    db.close();
+  }
+};
 
 /** The layout every file had before versions existed, written by hand so the test does not depend on current code. */
 function legacyFile(path: string, rows = 2) {
@@ -42,7 +63,21 @@ function legacyFile(path: string, rows = 2) {
     INSERT INTO flags VALUES ('halted', 'old reason');
   `);
   const ins = db.prepare("INSERT INTO spends VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
-  for (let i = 0; i < rows; i++) ins.run(`old${i}`, Date.now() - 1000 * i, Date.now() + 60_000, "settled", "eip155:84532", "0xasset", "500", "0xpayee", "exact", "h.example", "https://h.example/x", null);
+  for (let i = 0; i < rows; i++)
+    ins.run(
+      `old${i}`,
+      Date.now() - 1000 * i,
+      Date.now() + 60_000,
+      "settled",
+      "eip155:84532",
+      "0xasset",
+      "500",
+      "0xpayee",
+      "exact",
+      "h.example",
+      "https://h.example/x",
+      null,
+    );
   db.close();
 }
 
@@ -58,7 +93,12 @@ describe("schema version", () => {
     legacyFile(p, 3);
     expect(version(p)).toBe(0);
     const s = new SqliteStore(p);
-    expect(s.atomically((tx) => tx.since(0)).map((r) => r.id).sort()).toEqual(["old0", "old1", "old2"]);
+    expect(
+      s
+        .atomically((tx) => tx.since(0))
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(["old0", "old1", "old2"]);
     expect(s.getFlag("halted")).toBe("old reason");
     s.close();
     expect(version(p)).toBe(1);
@@ -78,7 +118,9 @@ describe("schema version", () => {
   it("refuses a file from a newer version and leaves it untouched", () => {
     const p = join(tmp(), "future.db");
     legacyFile(p, 1);
-    const db = new DatabaseSync(p); db.exec("PRAGMA user_version = 99"); db.close();
+    const db = new DatabaseSync(p);
+    db.exec("PRAGMA user_version = 99");
+    db.close();
     expect(() => new SqliteStore(p)).toThrow(/schema version 99.*Upgrade the package/s);
     expect(version(p)).toBe(99);
     const check = new DatabaseSync(p);
@@ -90,13 +132,20 @@ describe("schema version", () => {
     const p = join(tmp(), "old.db");
     legacyFile(p, 5);
     const startAt = Date.now() + 3000;
-    const runs = Array.from({ length: 8 }, () => new Promise<string>((resolve) => {
-      const child = spawn(process.execPath, ["--import", "tsx", join(process.cwd(), "test/support/open-worker.ts"), p, String(startAt)],
-        { env: { ...process.env, NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
-      let out = "";
-      child.stdout.on("data", (b) => (out += b));
-      child.on("close", () => resolve(out.trim()));
-    }));
+    const runs = Array.from(
+      { length: 8 },
+      () =>
+        new Promise<string>((resolve) => {
+          const child = spawn(
+            process.execPath,
+            ["--import", "tsx", join(process.cwd(), "test/support/open-worker.ts"), p, String(startAt)],
+            { env: { ...process.env, NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "pipe"] },
+          );
+          let out = "";
+          child.stdout.on("data", (b) => (out += b));
+          child.on("close", () => resolve(out.trim()));
+        }),
+    );
     expect(await Promise.all(runs)).toEqual(Array(8).fill("ok"));
     expect(version(p)).toBe(1);
     const s = new SqliteStore(p);
@@ -122,7 +171,12 @@ describe("prune", () => {
   it("removes only records that are old in both senses, and says how many", () => {
     const s = fixture();
     expect(s.prune(3 * DAY, NOW)).toBe(1);
-    expect(s.atomically((tx) => tx.since(0)).map((r) => r.id).sort()).toEqual(["long-lived", "recent", "young"]);
+    expect(
+      s
+        .atomically((tx) => tx.since(0))
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(["long-lived", "recent", "young"]);
   });
 
   it("keeps a record that is exactly at the cut-off (the boundary belongs to the record)", () => {

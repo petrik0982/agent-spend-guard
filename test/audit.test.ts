@@ -9,7 +9,10 @@ describe("two writers on one file", () => {
     const path = join(mkdtempSync(join(tmpdir(), "audit-")), "a.jsonl");
     const a = new AuditLog({ path });
     const b = new AuditLog({ path });
-    a.append("x"); b.append("y"); a.append("z"); b.append("w");
+    a.append("x");
+    b.append("y");
+    a.append("z");
+    b.append("w");
     expect(AuditLog.verifyFile(path)).toEqual({ ok: true });
     expect(() => new AuditLog({ path })).not.toThrow();
   });

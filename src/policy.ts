@@ -32,15 +32,34 @@ const normalizePattern = (s: string) => (s.startsWith("*.") ? "*." + normalizeHo
 // build if someone adds a field to the type and forgets it. Unknown keys are errors because a misspelled
 // restriction ("allowedPayto") used to disable the rule silently.
 const POLICY_KEYS = [
-  "assets", "schemes", "allowedHosts", "blockedHosts", "allowedPayTo", "blockedPayTo", "requireHttps", "allowInsecureLocalhost",
-  "requireResourceHostMatch", "maxTimeoutSeconds", "maxPaymentsPerMinute", "duplicateWindowSeconds", "approveNewPayees",
+  "assets",
+  "schemes",
+  "allowedHosts",
+  "blockedHosts",
+  "allowedPayTo",
+  "blockedPayTo",
+  "requireHttps",
+  "allowInsecureLocalhost",
+  "requireResourceHostMatch",
+  "maxTimeoutSeconds",
+  "maxPaymentsPerMinute",
+  "duplicateWindowSeconds",
+  "approveNewPayees",
 ] as const satisfies readonly (keyof GuardPolicy)[];
 const ASSET_KEYS = [
-  "network", "asset", "symbol", "decimals", "maxPerPayment", "dailyBudget", "totalBudget", "approvalAbove",
+  "network",
+  "asset",
+  "symbol",
+  "decimals",
+  "maxPerPayment",
+  "dailyBudget",
+  "totalBudget",
+  "approvalAbove",
 ] as const satisfies readonly (keyof AssetRule)[];
 const _policyKeysComplete: Exclude<keyof GuardPolicy, (typeof POLICY_KEYS)[number]> extends never ? true : never = true;
 const _assetKeysComplete: Exclude<keyof AssetRule, (typeof ASSET_KEYS)[number]> extends never ? true : never = true;
-void _policyKeysComplete; void _assetKeysComplete;
+void _policyKeysComplete;
+void _assetKeysComplete;
 
 /** Edit distance, small inputs only: used to say "did you mean ...?". */
 function editDistance(a: string, b: string): number {
@@ -48,7 +67,8 @@ function editDistance(a: string, b: string): number {
   for (let j = 1; j <= b.length; j++) (d[0] as number[])[j] = j;
   for (let i = 1; i <= a.length; i++) {
     for (let j = 1; j <= b.length; j++) {
-      const row = d[i] as number[], prev = d[i - 1] as number[];
+      const row = d[i] as number[],
+        prev = d[i - 1] as number[];
       row[j] = Math.min((prev[j] as number) + 1, (row[j - 1] as number) + 1, (prev[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1));
     }
   }
@@ -64,7 +84,9 @@ export function assertKnownKeys(obj: object, allowed: readonly string[], where: 
     if (allowed.includes(k)) continue;
     const best = allowed.map((a) => ({ a, d: editDistance(k.toLowerCase(), a.toLowerCase()) })).sort((x, y) => x.d - y.d)[0];
     const hint = best && best.d <= 3 ? ` (did you mean "${best.a}"?)` : "";
-    throw new Error(`${where}: unknown key "${k}"${hint}. A misspelled restriction would be ignored silently, so unknown keys are refused.`);
+    throw new Error(
+      `${where}: unknown key "${k}"${hint}. A misspelled restriction would be ignored silently, so unknown keys are refused.`,
+    );
   }
 }
 
@@ -80,7 +102,8 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
       if (parseAtomic(a[k]) === null) throw new Error(`policy asset ${a.symbol}: ${k} must be an atomic-unit integer string`);
     }
     for (const k of ["totalBudget", "approvalAbove"] as const) {
-      if (a[k] !== undefined && parseAtomic(a[k]) === null) throw new Error(`policy asset ${a.symbol}: ${k} must be an atomic-unit integer string`);
+      if (a[k] !== undefined && parseAtomic(a[k]) === null)
+        throw new Error(`policy asset ${a.symbol}: ${k} must be an atomic-unit integer string`);
     }
     if (!Number.isInteger(a.decimals) || a.decimals < 0 || a.decimals > 36) throw new Error(`policy asset ${a.symbol}: bad decimals`);
   }
@@ -101,8 +124,11 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
     maxPaymentsPerMinute: num(p.maxPaymentsPerMinute, 30, "maxPaymentsPerMinute", 1),
     duplicateWindowSeconds: num(p.duplicateWindowSeconds, 3, "duplicateWindowSeconds", 0),
     approveNewPayees: p.approveNewPayees ?? false,
-  } as ResolvedPolicy;
-  const ah = hosts(p.allowedHosts), bh = hosts(p.blockedHosts), ap = lower(p.allowedPayTo), bp = lower(p.blockedPayTo);
+  };
+  const ah = hosts(p.allowedHosts),
+    bh = hosts(p.blockedHosts),
+    ap = lower(p.allowedPayTo),
+    bp = lower(p.blockedPayTo);
   if (ah) out.allowedHosts = ah;
   if (bh) out.blockedHosts = bh;
   if (ap) out.allowedPayTo = ap;
@@ -170,7 +196,10 @@ export function evaluateStateless(policy: ResolvedPolicy, input: PaymentInput): 
   if (policy.blockedPayTo?.includes(payTo)) return deny("PAYEE_BLOCKED", "recipient is blocked");
   if (policy.allowedPayTo && !policy.allowedPayTo.includes(payTo)) return deny("PAYEE_NOT_ALLOWED", "recipient is not on the allow-list");
   if (amount > (parseAtomic(rule.maxPerPayment) as bigint)) {
-    return deny("OVER_PER_PAYMENT", `amount exceeds per-payment limit of ${formatAtomic(rule.maxPerPayment, rule.decimals)} ${rule.symbol}`);
+    return deny(
+      "OVER_PER_PAYMENT",
+      `amount exceeds per-payment limit of ${formatAtomic(rule.maxPerPayment, rule.decimals)} ${rule.symbol}`,
+    );
   }
   return { action: "allow" };
 }
@@ -216,7 +245,10 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
   const daily = sameAsset.filter((r) => r.createdAt > now - DAY_MS).reduce((s, r) => s + amt(r), 0n);
   const dailyBudget = parseAtomic(rule.dailyBudget) as bigint;
   if (daily + amount > dailyBudget) {
-    return deny("OVER_DAILY_BUDGET", `would exceed daily budget of ${formatAtomic(dailyBudget, rule.decimals)} ${rule.symbol} (spent or reserved: ${formatAtomic(daily, rule.decimals)})`);
+    return deny(
+      "OVER_DAILY_BUDGET",
+      `would exceed daily budget of ${formatAtomic(dailyBudget, rule.decimals)} ${rule.symbol} (spent or reserved: ${formatAtomic(daily, rule.decimals)})`,
+    );
   }
   if (rule.totalBudget !== undefined) {
     const total = sameAsset.reduce((s, r) => s + amt(r), 0n);
@@ -233,14 +265,24 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
   if (policy.duplicateWindowSeconds > 0) {
     const w = policy.duplicateWindowSeconds * 1000;
     const dup = hist.records.some(
-      (r) => r.state !== "failed" && r.createdAt > now - w && r.url === (requested?.href ?? input.url) && r.payTo.toLowerCase() === input.payTo.toLowerCase() && r.amount === input.amount && r.asset.toLowerCase() === rule.asset && r.network === input.network,
+      (r) =>
+        r.state !== "failed" &&
+        r.createdAt > now - w &&
+        r.url === (requested?.href ?? input.url) &&
+        r.payTo.toLowerCase() === input.payTo.toLowerCase() &&
+        r.amount === input.amount &&
+        r.asset.toLowerCase() === rule.asset &&
+        r.network === input.network,
     );
     if (dup) return deny("DUPLICATE", `identical payment was made within ${policy.duplicateWindowSeconds}s; looks like a loop`);
   }
 
   // --- approval ---------------------------------------------------------------
   if (rule.approvalAbove !== undefined && amount > (parseAtomic(rule.approvalAbove) as bigint)) {
-    return { action: "approve", reason: `amount above approval threshold of ${formatAtomic(rule.approvalAbove, rule.decimals)} ${rule.symbol}` };
+    return {
+      action: "approve",
+      reason: `amount above approval threshold of ${formatAtomic(rule.approvalAbove, rule.decimals)} ${rule.symbol}`,
+    };
   }
   if (policy.approveNewPayees) {
     const known = hist.records.some((r) => r.state === "settled" && r.payTo.toLowerCase() === input.payTo.toLowerCase());

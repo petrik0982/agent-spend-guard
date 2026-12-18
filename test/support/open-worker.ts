@@ -5,7 +5,9 @@
 import { SqliteStore } from "../../src/store-sqlite.js";
 
 const [db, startAt] = process.argv.slice(2) as [string, string];
-while (Date.now() < Number(startAt)) { /* spin */ }
+while (Date.now() < Number(startAt)) {
+  /* spin */
+}
 try {
   new SqliteStore(db).close();
   console.log("ok");

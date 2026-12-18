@@ -16,9 +16,12 @@ describe("money", () => {
     expect(formatAtomic(1n, 6)).toBe("0.000001");
     expect(formatAtomic("2000000", 6)).toBe("2");
   });
-  it.each(["-1", "1e6", "0x10", "01", "1.5", " 1", "1 ", "", "NaN", "Infinity", "１２３", "9".repeat(79)])("rejects malformed atomic amount %j", (s) => {
-    expect(parseAtomic(s)).toBeNull();
-  });
+  it.each(["-1", "1e6", "0x10", "01", "1.5", " 1", "1 ", "", "NaN", "Infinity", "１２３", "9".repeat(79)])(
+    "rejects malformed atomic amount %j",
+    (s) => {
+      expect(parseAtomic(s)).toBeNull();
+    },
+  );
   it("accepts plain integers", () => {
     expect(parseAtomic("0")).toBe(0n);
     expect(parseAtomic("1000000")).toBe(1000000n);

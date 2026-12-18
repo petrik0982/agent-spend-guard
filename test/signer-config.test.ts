@@ -37,7 +37,14 @@ describe("parseSignerConfig", () => {
     expect(() => parse({ dbpath: "x" })).toThrow(/dbpath.*dbPath/);
     expect(() => parse({ listen: { hots: "x" } })).toThrow(/hots.*host/);
   });
-  it.each([["host", 5], ["host", ""], ["port", "4030"], ["port", -1], ["port", 70000], ["port", 1.5]])("rejects listen.%s = %j", (k, v) => {
+  it.each([
+    ["host", 5],
+    ["host", ""],
+    ["port", "4030"],
+    ["port", -1],
+    ["port", 70000],
+    ["port", 1.5],
+  ])("rejects listen.%s = %j", (k, v) => {
     expect(() => parse({ listen: { [k]: v } })).toThrow(/listen/);
   });
   it.each(["dbPath", "auditPath", "keyFile", "killSwitchFile"])("%s must be a non-empty string", (k) => {

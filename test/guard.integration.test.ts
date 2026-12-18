@@ -13,8 +13,16 @@ import { policy, rig, type Rig } from "./helpers.js";
 
 const open: Rig[] = [];
 const dirs: string[] = [];
-const make = async (...a: Parameters<typeof rig>) => { const r = await rig(...a); open.push(r); return r; };
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), "asg-")); dirs.push(d); return d; };
+const make = async (...a: Parameters<typeof rig>) => {
+  const r = await rig(...a);
+  open.push(r);
+  return r;
+};
+const tmp = () => {
+  const d = mkdtempSync(join(tmpdir(), "asg-"));
+  dirs.push(d);
+  return d;
+};
 afterEach(async () => {
   await Promise.all(open.splice(0).map((r) => r.server.close()));
   dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true }));
@@ -71,15 +79,27 @@ describe("hostile server behaviour", () => {
     expect(r.scheme.signed).toHaveLength(0);
   });
   it("payee not on the allow-list is refused", async () => {
-    const r = await make({ "/d": { price: usdc("0.5"), payTo: ATTACKER } }, policy({ allowedPayTo: ["0x1111111111111111111111111111111111111111"] }));
+    const r = await make(
+      { "/d": { price: usdc("0.5"), payTo: ATTACKER } },
+      policy({ allowedPayTo: ["0x1111111111111111111111111111111111111111"] }),
+    );
     await expect(r.pay(`${r.server.url}/d`)).rejects.toThrow();
     expect(r.scheme.signed).toHaveLength(0);
   });
   it("price creeping up on every call stops at the daily budget", async () => {
-    const r = await make({ "/bump": { price: usdc("0.30"), behavior: "price-bump" } }, policy({ duplicateWindowSeconds: 0 }, { maxPerPayment: usdc("5") }));
-    let ok = 0, blocked = 0;
+    const r = await make(
+      { "/bump": { price: usdc("0.30"), behavior: "price-bump" } },
+      policy({ duplicateWindowSeconds: 0 }, { maxPerPayment: usdc("5") }),
+    );
+    let ok = 0,
+      blocked = 0;
     for (let i = 0; i < 10; i++) {
-      try { const res = await r.pay(`${r.server.url}/bump`); if (res.status === 200) ok++; } catch { blocked++; }
+      try {
+        const res = await r.pay(`${r.server.url}/bump`);
+        if (res.status === 200) ok++;
+      } catch {
+        blocked++;
+      }
     }
     const spent = r.server.paid().reduce((s, a) => s + BigInt(a), 0n);
     // 0.30 + 0.60 + 0.90 + 1.20 = 3.00, the next (1.50) would reach 4.50, then 1.80 would pass 5.00: the guard must stop before that.
@@ -136,13 +156,17 @@ describe("integration mistakes the guard catches", () => {
   it("a redirect from an allowed host to another host is judged by where the 402 really came from", async () => {
     const target = await make({ "/w": { price: usdc("0.01") } }, policy({ allowedHosts: ["127.0.0.1"] }));
     const port = Number(new URL(target.server.url).port);
-    const hop = createServer((_q, s) => { s.writeHead(302, { location: `http://localhost:${port}/w` }).end(); });
+    const hop = createServer((_q, s) => {
+      s.writeHead(302, { location: `http://localhost:${port}/w` }).end();
+    });
     await new Promise<void>((res) => hop.listen(0, "127.0.0.1", res));
     try {
       const url = `http://127.0.0.1:${(hop.address() as AddressInfo).port}/start`;
       await expect(target.pay(url)).rejects.toThrow(/HOST_NOT_ALLOWED/);
       expect(target.scheme.signed).toHaveLength(0);
-    } finally { hop.close(); }
+    } finally {
+      hop.close();
+    }
   });
 });
 
@@ -170,7 +194,12 @@ describe("human approval", () => {
   const routes = { "/big": { price: usdc("0.50") } };
   it("pays when the approver says yes, and shows the approver what it is approving", async () => {
     let seen: unknown;
-    const r = await make(routes, pol(), { approver: (q) => { seen = q; return true; } });
+    const r = await make(routes, pol(), {
+      approver: (q) => {
+        seen = q;
+        return true;
+      },
+    });
     expect((await r.pay(`${r.server.url}/big`)).status).toBe(200);
     expect(seen).toMatchObject({ display: "0.5 USDC", symbol: "USDC" });
   });
@@ -184,7 +213,11 @@ describe("human approval", () => {
     await expect(r.pay(`${r.server.url}/big`)).rejects.toThrow(/NEEDS_APPROVAL_NO_APPROVER/);
   });
   it("refuses when the approver crashes", async () => {
-    const r = await make(routes, pol(), { approver: () => { throw new Error("slack down"); } });
+    const r = await make(routes, pol(), {
+      approver: () => {
+        throw new Error("slack down");
+      },
+    });
     await expect(r.pay(`${r.server.url}/big`)).rejects.toThrow(/APPROVAL_DENIED/);
   });
   it("refuses when nobody answers in time", async () => {
@@ -193,7 +226,12 @@ describe("human approval", () => {
   });
   it("small payments never bother the approver", async () => {
     let asked = 0;
-    const r = await make({ "/s": { price: usdc("0.05") } }, pol(), { approver: () => { asked++; return true; } });
+    const r = await make({ "/s": { price: usdc("0.05") } }, pol(), {
+      approver: () => {
+        asked++;
+        return true;
+      },
+    });
     await r.pay(`${r.server.url}/s`);
     expect(asked).toBe(0);
   });
@@ -201,7 +239,8 @@ describe("human approval", () => {
 
 describe("audit log", () => {
   it("is a verifiable hash chain and detects edits", async () => {
-    const dir = tmp(); const path = join(dir, "audit.jsonl");
+    const dir = tmp();
+    const path = join(dir, "audit.jsonl");
     const r = await make({ "/w": { price: usdc("0.01") } }, policy(), { auditPath: path });
     await r.pay(`${r.server.url}/w`);
     expect(AuditLog.verifyFile(path)).toEqual({ ok: true });
@@ -213,7 +252,8 @@ describe("audit log", () => {
     expect(AuditLog.verifyFile(path)).toMatchObject({ ok: false, brokenAtLine: i + 1 });
   });
   it("detects a deleted line in the middle", async () => {
-    const dir = tmp(); const path = join(dir, "audit.jsonl");
+    const dir = tmp();
+    const path = join(dir, "audit.jsonl");
     const r = await make({ "/w": { price: usdc("0.01") } }, policy(), { auditPath: path });
     await r.pay(`${r.server.url}/w`);
     const lines = (await import("node:fs")).readFileSync(path, "utf8").split("\n").filter(Boolean);
@@ -223,8 +263,11 @@ describe("audit log", () => {
   });
   it("continues the chain across restarts and refuses to extend a corrupt file", () => {
     const path = join(tmp(), "a.jsonl");
-    const a = new AuditLog({ path }); a.append("x"); a.append("y");
-    const b = new AuditLog({ path }); b.append("z");
+    const a = new AuditLog({ path });
+    a.append("x");
+    a.append("y");
+    const b = new AuditLog({ path });
+    b.append("z");
     expect(AuditLog.verifyFile(path)).toEqual({ ok: true });
     writeFileSync(path, "garbage\n");
     expect(() => new AuditLog({ path })).toThrow(/corrupt/);
@@ -235,7 +278,11 @@ describe("audit log", () => {
     expect(JSON.stringify(r.guard.audit.entries)).not.toContain("mock-sig");
   });
   it("a failing log sink cannot break payments", async () => {
-    const r = await make({ "/w": { price: usdc("0.01") } }, policy(), { onAuditEvent: () => { throw new Error("sink down"); } });
+    const r = await make({ "/w": { price: usdc("0.01") } }, policy(), {
+      onAuditEvent: () => {
+        throw new Error("sink down");
+      },
+    });
     expect((await r.pay(`${r.server.url}/w`)).status).toBe(200);
   });
 });
@@ -274,6 +321,8 @@ describe("official SDK compatibility", () => {
       new SpendGuard({ policy: policy(), allowAnyHost: true, allowAnyPayee: true }).attach(client);
       await expect(wrapFetchWithPayment(fetch, client)(`${server.url}/w`)).rejects.toThrow();
       expect(scheme.signed).toHaveLength(0);
-    } finally { await server.close(); }
+    } finally {
+      await server.close();
+    }
   });
 });

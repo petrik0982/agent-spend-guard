@@ -84,10 +84,7 @@ export type DenyCode =
   | "APPROVAL_DENIED"
   | "APPROVAL_TIMEOUT";
 
-export type Decision =
-  | { action: "allow" }
-  | { action: "deny"; code: DenyCode; message: string }
-  | { action: "approve"; reason: string };
+export type Decision = { action: "allow" } | { action: "deny"; code: DenyCode; message: string } | { action: "approve"; reason: string };
 
 export interface PaymentInput {
   url: string;

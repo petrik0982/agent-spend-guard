@@ -11,8 +11,14 @@ import { MemoryStore, usdc } from "../src/index.js";
 import { policy, rig, type Rig } from "./helpers.js";
 
 const open: Rig[] = [];
-const make = async (...a: Parameters<typeof rig>) => { const r = await rig(...a); open.push(r); return r; };
-afterEach(async () => { await Promise.all(open.splice(0).map((r) => r.server.close())); });
+const make = async (...a: Parameters<typeof rig>) => {
+  const r = await rig(...a);
+  open.push(r);
+  return r;
+};
+afterEach(async () => {
+  await Promise.all(open.splice(0).map((r) => r.server.close()));
+});
 
 const records = (store: MemoryStore) => store.atomically((tx) => tx.since(0));
 const events = (r: Rig, name: string) => r.guard.audit.entries.filter((e) => e.event === name);
@@ -68,7 +74,9 @@ describe("T2: the settled amount can only lower the books, never raise them", ()
 describe("T3: a failed settlement is not recorded as paid", () => {
   it("success:false leaves no settled record and logs the reason", async () => {
     const store = new MemoryStore();
-    const r = await make({ "/f": { price: usdc("0.10"), settle: { success: false, errorReason: "insufficient_funds" } } }, policy(), { store });
+    const r = await make({ "/f": { price: usdc("0.10"), settle: { success: false, errorReason: "insufficient_funds" } } }, policy(), {
+      store,
+    });
     await r.pay(`${r.server.url}/f`).catch(() => undefined);
     const rows = records(store);
     expect(rows).toHaveLength(1);

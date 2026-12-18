@@ -9,7 +9,10 @@ import { ATTACKER, PAY_TO } from "../examples/mock-x402-server.js";
 import { policy, rig, type Rig } from "./helpers.js";
 
 const rigs: Rig[] = [];
-afterEach(async () => { await Promise.all(rigs.splice(0).map((r) => r.server.close())); vi.restoreAllMocks(); });
+afterEach(async () => {
+  await Promise.all(rigs.splice(0).map((r) => r.server.close()));
+  vi.restoreAllMocks();
+});
 const quiet = () => vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
 describe("starting the guard", () => {
@@ -51,12 +54,19 @@ describe("starting the guard", () => {
 
 describe("with the lists in place", () => {
   it("pays a listed host and recipient", async () => {
-    const r = await rig({ "/a": { price: "100000" } }, policy({ allowedHosts: ["127.0.0.1"], allowedPayTo: [PAY_TO] }), { allowAnyHost: false, allowAnyPayee: false });
+    const r = await rig({ "/a": { price: "100000" } }, policy({ allowedHosts: ["127.0.0.1"], allowedPayTo: [PAY_TO] }), {
+      allowAnyHost: false,
+      allowAnyPayee: false,
+    });
     rigs.push(r);
     expect((await r.pay(`${r.server.url}/a`)).status).toBe(200);
   });
   it("refuses an unlisted recipient before anything is signed", async () => {
-    const r = await rig({ "/drain": { price: "100000", payTo: ATTACKER } }, policy({ allowedHosts: ["127.0.0.1"], allowedPayTo: [PAY_TO] }), { allowAnyHost: false, allowAnyPayee: false });
+    const r = await rig(
+      { "/drain": { price: "100000", payTo: ATTACKER } },
+      policy({ allowedHosts: ["127.0.0.1"], allowedPayTo: [PAY_TO] }),
+      { allowAnyHost: false, allowAnyPayee: false },
+    );
     rigs.push(r);
     // The only offer names an unlisted recipient, so the guard removes it and the client has nothing left to sign.
     await expect(r.pay(`${r.server.url}/drain`)).rejects.toThrow(/Failed to create payment payload/);
@@ -65,7 +75,10 @@ describe("with the lists in place", () => {
     expect(r.server.paid()).toEqual([]);
   });
   it("refuses an unlisted host before anything is signed", async () => {
-    const r = await rig({ "/a": { price: "100000" } }, policy({ allowedHosts: ["api.example.com"], allowedPayTo: [PAY_TO] }), { allowAnyHost: false, allowAnyPayee: false });
+    const r = await rig({ "/a": { price: "100000" } }, policy({ allowedHosts: ["api.example.com"], allowedPayTo: [PAY_TO] }), {
+      allowAnyHost: false,
+      allowAnyPayee: false,
+    });
     rigs.push(r);
     await expect(r.pay(`${r.server.url}/a`)).rejects.toThrow(/HOST_NOT_ALLOWED/);
     expect(r.scheme.signed).toHaveLength(0);

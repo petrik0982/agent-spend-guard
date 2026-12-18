@@ -21,7 +21,15 @@ const MIN_PRUNE_AGE_MS = 2 * 86_400_000;
 /** Durable store. Uses BEGIN IMMEDIATE so several processes sharing one file cannot overspend together. */
 export class SqliteStore implements SpendStore {
   private db: DatabaseSync;
-  private q!: { insert: StatementSync; update: StatementSync; get: StatementSync; since: StatementSync; flagGet: StatementSync; flagSet: StatementSync; flagDel: StatementSync };
+  private q!: {
+    insert: StatementSync;
+    update: StatementSync;
+    get: StatementSync;
+    since: StatementSync;
+    flagGet: StatementSync;
+    flagSet: StatementSync;
+    flagDel: StatementSync;
+  };
   constructor(private readonly path: string) {
     this.db = new DatabaseSync(path);
     // Setting busy_timeout first helps, but SQLite still answers "locked" at once in a few start-up situations (for
@@ -57,7 +65,10 @@ export class SqliteStore implements SpendStore {
    */
   private migrate() {
     const version = () => Number((this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
-    const tooNew = (v: number) => new Error(`${this.path} uses store schema version ${v}, but this version of the package only understands up to ${SCHEMA_VERSION}. Upgrade the package; it is not safe to open this file with older code.`);
+    const tooNew = (v: number) =>
+      new Error(
+        `${this.path} uses store schema version ${v}, but this version of the package only understands up to ${SCHEMA_VERSION}. Upgrade the package; it is not safe to open this file with older code.`,
+      );
     let v = version();
     if (v > SCHEMA_VERSION) throw tooNew(v);
     if (v === SCHEMA_VERSION) return;
@@ -89,7 +100,9 @@ export class SqliteStore implements SpendStore {
   private prepare() {
     const p = (sql: string) => this.db.prepare(sql);
     this.q = {
-      insert: p("INSERT INTO spends (id, created_at, expires_at, state, network, asset, amount, pay_to, scheme, host, url, tx_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"),
+      insert: p(
+        "INSERT INTO spends (id, created_at, expires_at, state, network, asset, amount, pay_to, scheme, host, url, tx_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+      ),
       update: p("UPDATE spends SET state=?, tx_hash=?, amount=?, expires_at=? WHERE id=?"),
       get: p("SELECT * FROM spends WHERE id=?"),
       since: p("SELECT * FROM spends WHERE created_at>=? ORDER BY created_at"),
@@ -108,7 +121,8 @@ export class SqliteStore implements SpendStore {
    * pruning would make the guard forget what it has already paid. Not called automatically.
    */
   prune(olderThanMs: number, now: number = Date.now()): number {
-    if (!Number.isFinite(olderThanMs) || olderThanMs < MIN_PRUNE_AGE_MS) throw new Error("prune: olderThanMs must be at least 2 days (172800000)");
+    if (!Number.isFinite(olderThanMs) || olderThanMs < MIN_PRUNE_AGE_MS)
+      throw new Error("prune: olderThanMs must be at least 2 days (172800000)");
     const cutoff = now - olderThanMs;
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -123,9 +137,17 @@ export class SqliteStore implements SpendStore {
 
   private row(r: Record<string, unknown>): SpendRecord {
     const rec: SpendRecord = {
-      id: r.id as string, createdAt: Number(r.created_at), expiresAt: Number(r.expires_at), state: r.state as SpendRecord["state"],
-      network: r.network as string, asset: r.asset as string, amount: r.amount as string, payTo: r.pay_to as string,
-      scheme: r.scheme as string, host: r.host as string, url: r.url as string,
+      id: r.id as string,
+      createdAt: Number(r.created_at),
+      expiresAt: Number(r.expires_at),
+      state: r.state as SpendRecord["state"],
+      network: r.network as string,
+      asset: r.asset as string,
+      amount: r.amount as string,
+      payTo: r.pay_to as string,
+      scheme: r.scheme as string,
+      host: r.host as string,
+      url: r.url as string,
     };
     if (r.tx_hash) rec.txHash = r.tx_hash as string;
     return rec;
@@ -133,7 +155,21 @@ export class SqliteStore implements SpendStore {
   atomically<T>(fn: (tx: StoreTx) => T): T {
     const db = this.db;
     const tx: StoreTx = {
-      insert: (r) => void this.q.insert.run(r.id, r.createdAt, r.expiresAt, r.state, r.network, r.asset, r.amount, r.payTo, r.scheme, r.host, r.url, r.txHash ?? null),
+      insert: (r) =>
+        void this.q.insert.run(
+          r.id,
+          r.createdAt,
+          r.expiresAt,
+          r.state,
+          r.network,
+          r.asset,
+          r.amount,
+          r.payTo,
+          r.scheme,
+          r.host,
+          r.url,
+          r.txHash ?? null,
+        ),
       update: (id, p) => {
         const cur = tx.get(id);
         if (!cur) return;
@@ -142,9 +178,9 @@ export class SqliteStore implements SpendStore {
       },
       get: (id) => {
         const r = this.q.get.get(id);
-        return r ? this.row(r as Record<string, unknown>) : undefined;
+        return r ? this.row(r) : undefined;
       },
-      since: (ms) => this.q.since.all(ms).map((r) => this.row(r as Record<string, unknown>)),
+      since: (ms) => this.q.since.all(ms).map((r) => this.row(r)),
     };
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -164,5 +200,7 @@ export class SqliteStore implements SpendStore {
     if (v === undefined) this.q.flagDel.run(k);
     else this.q.flagSet.run(k, v);
   }
-  close() { this.db.close(); }
+  close() {
+    this.db.close();
+  }
 }

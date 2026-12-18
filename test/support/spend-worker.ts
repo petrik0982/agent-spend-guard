@@ -22,7 +22,16 @@ const svc = new SignerService({
     a: {
       tokenSha256: sha256Hex("t".repeat(30)),
       policy: {
-        assets: [{ network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, symbol: "USDC", decimals: 6, maxPerPayment: "1000000", dailyBudget: "5000000" }],
+        assets: [
+          {
+            network: BASE_SEPOLIA,
+            asset: USDC_BASE_SEPOLIA,
+            symbol: "USDC",
+            decimals: 6,
+            maxPerPayment: "1000000",
+            dailyBudget: "5000000",
+          },
+        ],
         allowedPayTo: [PAY_TO],
         maxPaymentsPerMinute: 10_000,
       },
@@ -34,19 +43,36 @@ const typedData = () => {
   const s = Math.floor(Date.now() / 1000);
   return {
     domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA },
-    types: { TransferWithAuthorization: [
-      { name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" },
-      { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" },
-    ] },
+    types: {
+      TransferWithAuthorization: [
+        { name: "from", type: "address" },
+        { name: "to", type: "address" },
+        { name: "value", type: "uint256" },
+        { name: "validAfter", type: "uint256" },
+        { name: "validBefore", type: "uint256" },
+        { name: "nonce", type: "bytes32" },
+      ],
+    },
     primaryType: "TransferWithAuthorization",
-    message: { from: account.address, to: PAY_TO, value: "1000000", validAfter: String(s - 600), validBefore: String(s + 60), nonce: "0x" + randomBytes(32).toString("hex") },
+    message: {
+      from: account.address,
+      to: PAY_TO,
+      value: "1000000",
+      validAfter: String(s - 600),
+      validBefore: String(s + 60),
+      nonce: "0x" + randomBytes(32).toString("hex"),
+    },
   };
 };
 
 // Busy-wait on purpose: a timer would add scheduling jitter of a few milliseconds, which is exactly the window we want to hit.
-while (Date.now() < Number(startAtArg)) { /* spin */ }
+while (Date.now() < Number(startAtArg)) {
+  /* spin */
+}
 
-let granted = 0, refused = 0, errors = 0;
+let granted = 0,
+  refused = 0,
+  errors = 0;
 const errorSamples: string[] = [];
 for (let i = 0; i < Number(attemptsArg); i++) {
   try {
@@ -54,7 +80,10 @@ for (let i = 0; i < Number(attemptsArg); i++) {
     granted++;
   } catch (e) {
     if (e instanceof SignerDenied) refused++;
-    else { errors++; if (errorSamples.length < 3) errorSamples.push(String(e)); }
+    else {
+      errors++;
+      if (errorSamples.length < 3) errorSamples.push(String(e));
+    }
   }
 }
 console.log(JSON.stringify({ granted, refused, errors, errorSamples }));

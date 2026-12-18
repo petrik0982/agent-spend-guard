@@ -19,8 +19,16 @@ import { policy } from "./helpers.js";
 
 const NOW = 1_800_000_000_000;
 const input = (url: string, o: Partial<PaymentInput> = {}): PaymentInput => ({
-  url, requestUrl: url, requestHost: new URL(url).hostname,
-  network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, amount: usdc("0.10"), payTo: PAY_TO, scheme: "exact", maxTimeoutSeconds: 60, ...o,
+  url,
+  requestUrl: url,
+  requestHost: new URL(url).hostname,
+  network: BASE_SEPOLIA,
+  asset: USDC_BASE_SEPOLIA,
+  amount: usdc("0.10"),
+  payTo: PAY_TO,
+  scheme: "exact",
+  maxTimeoutSeconds: 60,
+  ...o,
 });
 const verdict = (pol: ReturnType<typeof policy>, url: string) => {
   const d = evaluate(resolvePolicy(pol), input(url), { records: [], now: NOW });
@@ -28,8 +36,14 @@ const verdict = (pol: ReturnType<typeof policy>, url: string) => {
 };
 
 const dirs: string[] = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), "hard-")); dirs.push(d); return d; };
-afterEach(() => { dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })); });
+const tmp = () => {
+  const d = mkdtempSync(join(tmpdir(), "hard-"));
+  dirs.push(d);
+  return d;
+};
+afterEach(() => {
+  dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true }));
+});
 
 // ---------------------------------------------------------------------------------------------------------------
 // P1. A fully qualified domain name ends in a dot ("evil.com."). DNS, browsers and fetch treat it as the same host
@@ -39,9 +53,11 @@ afterEach(() => { dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, for
 // ---------------------------------------------------------------------------------------------------------------
 describe("P1: trailing dots and bracketed hosts are normalised", () => {
   it.each(["https://evil.com./x", "https://evil.com../x", "https://EVIL.COM./x", "https://evil.com.:443/x"])(
-    "blocks %s when evil.com is blocked", (url) => {
+    "blocks %s when evil.com is blocked",
+    (url) => {
       expect(verdict(policy({ blockedHosts: ["evil.com"] }), url)).toBe("HOST_BLOCKED");
-    });
+    },
+  );
   it("a dotted pattern in the config means the same host as the plain one", () => {
     expect(verdict(policy({ blockedHosts: ["evil.com."] }), "https://evil.com/x")).toBe("HOST_BLOCKED");
     expect(verdict(policy({ allowedHosts: ["api.good.com."] }), "https://api.good.com/x")).toBe("allow");
@@ -81,7 +97,10 @@ describe("P1: trailing dots and bracketed hosts are normalised", () => {
 // form decides the same way, and a rule for a different host never does.
 describe("P1: every spelling of a host gets the same verdict (seeded, 300 cases)", () => {
   let seed = 20261218;
-  const rnd = (n: number) => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed % n; };
+  const rnd = (n: number) => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed % n;
+  };
   const label = () => Array.from({ length: 3 + rnd(8) }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[rnd(36)]).join("");
   it("agrees with the plain spelling", () => {
     for (let i = 0; i < 300; i++) {
@@ -107,7 +126,11 @@ describe("P2: the signer requires a payee allow-list", () => {
   const admin = sha256Hex("admin-token-" + "x".repeat(24));
   // A signer policy is the guard policy minus the URL rules it cannot enforce (it never sees URLs).
   const mk = (over: Record<string, unknown>, extra: Partial<SignerAgent> = {}) =>
-    new SignerService({ account, adminTokenSha256: admin, agents: { a: { tokenSha256: sha256Hex("t".repeat(30)), policy: { assets: policy().assets, ...over } as SignerAgent["policy"], ...extra } } });
+    new SignerService({
+      account,
+      adminTokenSha256: admin,
+      agents: { a: { tokenSha256: sha256Hex("t".repeat(30)), policy: { assets: policy().assets, ...over }, ...extra } },
+    });
   it("refuses an agent without allowedPayTo", () => {
     expect(() => mk({})).toThrow(/allowedPayTo/);
   });
@@ -119,13 +142,16 @@ describe("P2: the signer requires a payee allow-list", () => {
   });
   it("allowAnyPayee: true works but is written to the audit log", () => {
     const warn: string[] = [];
-    const orig = console.warn; console.warn = (m: unknown) => void warn.push(String(m));
+    const orig = console.warn;
+    console.warn = (m: unknown) => void warn.push(String(m));
     try {
       const svc = mk({}, { allowAnyPayee: true });
       const started = svc.audit.entries.find((e) => e.event === "signer_started");
       expect(started?.data.anyPayee).toEqual(["a"]);
       expect(warn.join("\n")).toMatch(/any recipient/i);
-    } finally { console.warn = orig; }
+    } finally {
+      console.warn = orig;
+    }
   });
   it("allowAnyPayee must be a real boolean, not the string 'false'", () => {
     expect(() => mk({}, { allowAnyPayee: "false" as unknown as boolean })).toThrow(/allowAnyPayee/);
@@ -150,10 +176,15 @@ describe("P3: the signer CLI does not run with volatile state by accident", () =
   const cli = (cfg: Record<string, unknown>, flags: string[] = []) => {
     const d = tmp();
     const file = join(d, "signer.config.json");
-    writeFileSync(file, JSON.stringify({
-      listen: { host: "127.0.0.1", port: 0 }, adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)),
-      agents: { a: { tokenSha256: sha256Hex("t".repeat(30)), policy: { assets: policy().assets, allowedPayTo: [PAY_TO] } } }, ...cfg,
-    }));
+    writeFileSync(
+      file,
+      JSON.stringify({
+        listen: { host: "127.0.0.1", port: 0 },
+        adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)),
+        agents: { a: { tokenSha256: sha256Hex("t".repeat(30)), policy: { assets: policy().assets, allowedPayTo: [PAY_TO] } } },
+        ...cfg,
+      }),
+    );
     return { d, args: ["--import", "tsx", join(process.cwd(), "src/signer/cli.ts"), "serve", "--config", file, ...flags] };
   };
   const env = { ...process.env, SIGNER_PRIVATE_KEY: generatePrivateKey(), NODE_NO_WARNINGS: "1" };
@@ -174,11 +205,19 @@ describe("P3: the signer CLI does not run with volatile state by accident", () =
   it("--ephemeral and --stdout-audit start it, and the audit says so", async () => {
     const c = cli({}, ["--ephemeral", "--stdout-audit"]);
     const child = spawn(process.execPath, c.args, { env, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "", err = "";
-    child.stdout.on("data", (b) => (out += b)); child.stderr.on("data", (b) => (err += b));
+    let out = "",
+      err = "";
+    child.stdout.on("data", (b) => (out += b));
+    child.stderr.on("data", (b) => (err += b));
     await new Promise<void>((res, rej) => {
       const t = setTimeout(() => rej(new Error("did not start: " + out + err)), 15_000);
-      const poll = setInterval(() => { if (/listening on/.test(out)) { clearInterval(poll); clearTimeout(t); res(); } }, 50);
+      const poll = setInterval(() => {
+        if (/listening on/.test(out)) {
+          clearInterval(poll);
+          clearTimeout(t);
+          res();
+        }
+      }, 50);
     });
     child.kill("SIGTERM");
     expect(out).toMatch(/"event":"ephemeral_store"/);
@@ -193,13 +232,21 @@ describe("P3: the signer CLI does not run with volatile state by accident", () =
 // ---------------------------------------------------------------------------------------------------------------
 describe("P4: unknown configuration keys are errors", () => {
   const typos: Array<[string, string]> = [
-    ["allowedPayto", "allowedPayTo"], ["allowedHost", "allowedHosts"], ["blockedHost", "blockedHosts"], ["blockedPayTO", "blockedPayTo"],
-    ["maxPaymentPerMinute", "maxPaymentsPerMinute"], ["duplicateWindowSecond", "duplicateWindowSeconds"], ["schemas", "schemes"],
-    ["requireHTTPS", "requireHttps"], ["allowInsecureLocalHost", "allowInsecureLocalhost"], ["maxTimeoutSecond", "maxTimeoutSeconds"],
-    ["approveNewPayee", "approveNewPayees"], ["requireResourceHostmatch", "requireResourceHostMatch"],
+    ["allowedPayto", "allowedPayTo"],
+    ["allowedHost", "allowedHosts"],
+    ["blockedHost", "blockedHosts"],
+    ["blockedPayTO", "blockedPayTo"],
+    ["maxPaymentPerMinute", "maxPaymentsPerMinute"],
+    ["duplicateWindowSecond", "duplicateWindowSeconds"],
+    ["schemas", "schemes"],
+    ["requireHTTPS", "requireHttps"],
+    ["allowInsecureLocalHost", "allowInsecureLocalhost"],
+    ["maxTimeoutSecond", "maxTimeoutSeconds"],
+    ["approveNewPayee", "approveNewPayees"],
+    ["requireResourceHostmatch", "requireResourceHostMatch"],
   ];
   it.each(typos)("%s is rejected and the message suggests %s", (typo, right) => {
-    expect(() => resolvePolicy({ ...policy(), [typo]: [] } as never)).toThrow(new RegExp(`${typo}.*${right}`));
+    expect(() => resolvePolicy({ ...policy(), [typo]: [] })).toThrow(new RegExp(`${typo}.*${right}`));
   });
   it("a key that resembles nothing is still rejected, without a suggestion", () => {
     expect(() => resolvePolicy({ ...policy(), zzzzzzzz: 1 } as never)).toThrow(/zzzzzzzz/);
@@ -210,30 +257,58 @@ describe("P4: unknown configuration keys are errors", () => {
     expect(() => resolvePolicy(p)).toThrow(/dailyBudgett.*dailyBudget/);
   });
   it("every documented key is still accepted", () => {
-    expect(() => resolvePolicy({
-      ...policy(), schemes: ["exact"], allowedHosts: ["a.com"], blockedHosts: ["b.com"], allowedPayTo: [PAY_TO], blockedPayTo: [],
-      requireHttps: true, allowInsecureLocalhost: false, requireResourceHostMatch: true, maxTimeoutSeconds: 60,
-      maxPaymentsPerMinute: 5, duplicateWindowSeconds: 1, approveNewPayees: false,
-    })).not.toThrow();
+    expect(() =>
+      resolvePolicy({
+        ...policy(),
+        schemes: ["exact"],
+        allowedHosts: ["a.com"],
+        blockedHosts: ["b.com"],
+        allowedPayTo: [PAY_TO],
+        blockedPayTo: [],
+        requireHttps: true,
+        allowInsecureLocalhost: false,
+        requireResourceHostMatch: true,
+        maxTimeoutSeconds: 60,
+        maxPaymentsPerMinute: 5,
+        duplicateWindowSeconds: 1,
+        approveNewPayees: false,
+      }),
+    ).not.toThrow();
   });
   it("the signer rejects a misspelled key in an agent policy, in the agent, and in the file", () => {
     const account = privateKeyToAccount(generatePrivateKey());
     const admin = sha256Hex("admin-token-" + "x".repeat(24));
-    const agent = (over: Record<string, unknown>, top: Record<string, unknown> = {}) => ({
-      tokenSha256: sha256Hex("t".repeat(30)), policy: { assets: policy().assets, allowedPayTo: [PAY_TO], ...over }, ...top,
-    }) as unknown as SignerAgent;
-    expect(() => new SignerService({ account, adminTokenSha256: admin, agents: { a: agent({ allowedPayto: [] }) } })).toThrow(/allowedPayto/);
-    expect(() => new SignerService({ account, adminTokenSha256: admin, agents: { a: agent({}, { tokenSha256s: "x" }) } })).toThrow(/tokenSha256s/);
+    const agent = (over: Record<string, unknown>, top: Record<string, unknown> = {}) =>
+      ({
+        tokenSha256: sha256Hex("t".repeat(30)),
+        policy: { assets: policy().assets, allowedPayTo: [PAY_TO], ...over },
+        ...top,
+      }) as unknown as SignerAgent;
+    expect(() => new SignerService({ account, adminTokenSha256: admin, agents: { a: agent({ allowedPayto: [] }) } })).toThrow(
+      /allowedPayto/,
+    );
+    expect(() => new SignerService({ account, adminTokenSha256: admin, agents: { a: agent({}, { tokenSha256s: "x" }) } })).toThrow(
+      /tokenSha256s/,
+    );
   });
   it("the signer CLI rejects unknown keys in its JSON file", () => {
     const d = tmp();
     const file = join(d, "c.json");
-    writeFileSync(file, JSON.stringify({
-      dbPath: join(d, "s.db"), auditPath: join(d, "a.jsonl"), adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)), dbpath: "oops",
-      agents: { a: { tokenSha256: sha256Hex("t".repeat(30)), policy: { assets: policy().assets, allowedPayTo: [PAY_TO] } } },
-    }));
-    const r = spawnSync(process.execPath, ["--import", "tsx", join(process.cwd(), "src/signer/cli.ts"), "serve", "--config", file],
-      { env: { ...process.env, SIGNER_PRIVATE_KEY: generatePrivateKey(), NODE_NO_WARNINGS: "1" }, encoding: "utf8", timeout: 20_000 });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        dbPath: join(d, "s.db"),
+        auditPath: join(d, "a.jsonl"),
+        adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)),
+        dbpath: "oops",
+        agents: { a: { tokenSha256: sha256Hex("t".repeat(30)), policy: { assets: policy().assets, allowedPayTo: [PAY_TO] } } },
+      }),
+    );
+    const r = spawnSync(process.execPath, ["--import", "tsx", join(process.cwd(), "src/signer/cli.ts"), "serve", "--config", file], {
+      env: { ...process.env, SIGNER_PRIVATE_KEY: generatePrivateKey(), NODE_NO_WARNINGS: "1" },
+      encoding: "utf8",
+      timeout: 20_000,
+    });
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/dbpath.*dbPath/);
   });
@@ -244,7 +319,13 @@ describe("P4: unknown configuration keys are errors", () => {
 // (the README promises that the in-memory store has no such dependency); only the explicit "/sqlite" entry may.
 // ---------------------------------------------------------------------------------------------------------------
 describe("P5: node:sqlite is loaded only by the sqlite entry point", () => {
-  const probe = (code: string) => spawnSync(process.execPath, ["--import", "tsx", "-e", code], { encoding: "utf8", cwd: process.cwd(), timeout: 30_000, env: { ...process.env, NODE_NO_WARNINGS: "" } });
+  const probe = (code: string) =>
+    spawnSync(process.execPath, ["--import", "tsx", "-e", code], {
+      encoding: "utf8",
+      cwd: process.cwd(),
+      timeout: 30_000,
+      env: { ...process.env, NODE_NO_WARNINGS: "" },
+    });
   it("importing the package root prints no SQLite warning and does not export SqliteStore", () => {
     const r = probe(`import("./src/index.ts").then((m) => console.log(typeof m.SpendGuard, typeof m.SqliteStore))`);
     expect(r.stdout.trim()).toBe("function undefined");
@@ -255,7 +336,10 @@ describe("P5: node:sqlite is loaded only by the sqlite entry point", () => {
     expect(r.stdout.trim()).toBe("function");
   });
   it("package.json exposes ./sqlite and requires a Node that has the module unflagged", async () => {
-    const pkg = JSON.parse((await import("node:fs")).readFileSync("package.json", "utf8")) as { exports: Record<string, unknown>; engines: { node: string } };
+    const pkg = JSON.parse((await import("node:fs")).readFileSync("package.json", "utf8")) as {
+      exports: Record<string, unknown>;
+      engines: { node: string };
+    };
     expect(pkg.exports["./sqlite"]).toBeTruthy();
     expect(pkg.engines.node).toBe(">=22.13");
   });
