@@ -10,7 +10,9 @@ export interface SignerConfig {
   /** Name of the environment variable that holds the audit HMAC key (the key itself never goes into this file). */
   auditKeyEnv?: string;
   killSwitchFile?: string;
-  adminTokenSha256: string;
+  adminTokenSha256: string | string[];
+  haltTokenSha256?: string | string[];
+  statsTokenSha256?: string | string[];
   agents: Record<string, SignerAgent>;
 }
 
@@ -21,7 +23,7 @@ export interface ServeFlags {
   stdoutAudit: boolean;
 }
 
-const TOP_KEYS = ["listen", "keyFile", "dbPath", "auditPath", "auditKeyEnv", "killSwitchFile", "adminTokenSha256", "agents"] as const;
+const TOP_KEYS = ["listen", "keyFile", "dbPath", "auditPath", "auditKeyEnv", "killSwitchFile", "adminTokenSha256", "haltTokenSha256", "statsTokenSha256", "agents"] as const;
 const LISTEN_KEYS = ["host", "port"] as const;
 
 /**
@@ -43,7 +45,15 @@ export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig
     if (typeof v !== "string" || v === "") throw new Error(`config.${k} must be a non-empty string`);
     return v;
   };
-  if (typeof c.adminTokenSha256 !== "string") throw new Error("config.adminTokenSha256 is required (sha256 hex of the admin token)");
+  const tokenField = (k: string, required: boolean): string | string[] | undefined => {
+    const v = c[k];
+    if (v === undefined) { if (required) throw new Error(`config.${k} is required (sha256 hex of the token, or a list of up to 4 for rotation)`); return undefined; }
+    if (typeof v === "string" || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string"))) return v as string | string[];
+    throw new Error(`config.${k} must be a sha256 hex string or a non-empty list of them`);
+  };
+  const adminTokenSha256 = tokenField("adminTokenSha256", true) as string | string[];
+  const haltTokenSha256 = tokenField("haltTokenSha256", false);
+  const statsTokenSha256 = tokenField("statsTokenSha256", false);
   if (typeof c.agents !== "object" || c.agents === null || Array.isArray(c.agents) || Object.keys(c.agents).length === 0) {
     throw new Error("config.agents must list at least one agent");
   }
@@ -71,7 +81,9 @@ export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig
   const auditKeyEnv = str("auditKeyEnv");
   if (auditKeyEnv !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(auditKeyEnv)) throw new Error("config.auditKeyEnv must be the NAME of an environment variable (letters, digits, underscore), not the key itself");
 
-  const out: SignerConfig = { listen: { host, port }, adminTokenSha256: c.adminTokenSha256, agents: c.agents as Record<string, SignerAgent> };
+  const out: SignerConfig = { listen: { host, port }, adminTokenSha256, agents: c.agents as Record<string, SignerAgent> };
+  if (haltTokenSha256 !== undefined) out.haltTokenSha256 = haltTokenSha256;
+  if (statsTokenSha256 !== undefined) out.statsTokenSha256 = statsTokenSha256;
   const keyFile = str("keyFile"), killSwitchFile = str("killSwitchFile");
   if (keyFile) out.keyFile = keyFile;
   if (dbPath) out.dbPath = dbPath;

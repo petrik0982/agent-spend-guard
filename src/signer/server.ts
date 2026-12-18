@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { SignerService } from "./service.js";
 import { SignerDenied } from "./typed-data.js";
@@ -63,6 +64,10 @@ export function createSignerServer(svc: SignerService, opts: SignerServerOptions
 
   const server = createServer(async (req, res) => {
     const ip = req.socket.remoteAddress ?? "unknown";
+    // One id per request, returned to the caller and written next to every audit entry the request causes.
+    const requestId = randomUUID();
+    res.setHeader("x-request-id", requestId);
+    const ctx = { requestId, ip };
     try {
       const url = new URL(req.url ?? "/", "http://signer");
       if (req.method === "GET" && url.pathname === "/healthz") return send(res, 200, { ok: true });
@@ -70,8 +75,8 @@ export function createSignerServer(svc: SignerService, opts: SignerServerOptions
       const m = /^Bearer ([A-Za-z0-9_-]{16,200})$/.exec(String(req.headers.authorization ?? ""));
       const token = m?.[1];
       const agent = token ? svc.authenticateAgent(token) : undefined;
-      const admin = token ? svc.isAdmin(token) : false;
-      if (!agent && !admin) {
+      const role = token ? svc.adminRole(token) : undefined;
+      if (!agent && !role) {
         // Only bad tokens count against an address, and a valid token is never locked out, so an attacker who
         // shares an IP (NAT, Docker bridge) with a legitimate agent cannot lock that agent out.
         if (locked(ip)) return fail(res, 429, "TOO_MANY_FAILURES", "too many failed authentications; try again later");
@@ -90,23 +95,23 @@ export function createSignerServer(svc: SignerService, opts: SignerServerOptions
         const body = await readBody(req, maxBody);
         let parsed: unknown;
         try { parsed = JSON.parse(body); } catch { return fail(res, 400, "BAD_JSON", "body is not valid JSON"); }
-        const signature = await svc.signTypedData(agent, parsed);
+        const signature = await svc.signTypedData(agent, parsed, ctx);
         return send(res, 200, { signature });
       }
 
       // ---- admin routes -------------------------------------------------------
       if (url.pathname === "/v1/halt" && req.method === "POST") {
-        if (!admin) return fail(res, 403, "FORBIDDEN", "admin token required");
-        svc.halt(url.searchParams.get("reason")?.slice(0, 100) || "admin request");
+        if (role !== "admin" && role !== "halt") return fail(res, 403, "FORBIDDEN", "admin or halt token required");
+        svc.halt(url.searchParams.get("reason")?.slice(0, 100) || "admin request", { ...ctx, by: role });
         return send(res, 200, { halted: svc.haltedReason() });
       }
       if (url.pathname === "/v1/resume" && req.method === "POST") {
-        if (!admin) return fail(res, 403, "FORBIDDEN", "admin token required");
-        svc.resume();
+        if (role !== "admin") return fail(res, 403, "FORBIDDEN", "admin token required (a halt token cannot restart signing)");
+        svc.resume({ ...ctx, by: role });
         return send(res, 200, { halted: svc.haltedReason() ?? null });
       }
       if (url.pathname === "/v1/stats" && req.method === "GET") {
-        if (!admin) return fail(res, 403, "FORBIDDEN", "admin token required");
+        if (role !== "admin" && role !== "stats") return fail(res, 403, "FORBIDDEN", "admin or stats token required");
         return send(res, 200, svc.stats(url.searchParams.get("agent") ?? undefined));
       }
       return fail(res, 404, "NOT_FOUND", "no such route");

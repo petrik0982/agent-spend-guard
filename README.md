@@ -108,6 +108,10 @@ Rules the signer enforces at start-up, because it is the last line of defence fo
 - every agent needs a non-empty `allowedPayTo`, unless you write `allowAnyPayee: true` for it (recorded in the audit log);
 - `dbPath` and `auditPath` are required; `--ephemeral` (in-memory budgets) and `--stdout-audit` exist for development and say so loudly;
 - unknown keys in `signer.config.json` are errors, so a typo cannot weaken the setup;
+- every token hash belongs to exactly one agent or role; sharing one is refused;
+- **rotation without downtime:** `tokenSha256` (and `adminTokenSha256`) may be a list of up to 4 hashes. Run `signer token` for a new one, add its hash next to the old one, restart the signer, switch the agent to the new token, then remove the old hash and restart again;
+- **narrow admin roles:** `haltTokenSha256` can only stop signing (give it to a watchdog; it can never restart anything) and `statsTokenSha256` can only read `/v1/stats`; `adminTokenSha256` does everything on the admin routes;
+- every response carries an `x-request-id`; the same id and the caller's address are written next to the audit entries that request caused (`sign_authorized`, `signed`, `sign_denied`, `halted`, `resumed`, the last two also with the role that did it);
 - optional but recommended: `"auditKeyEnv": "SIGNER_AUDIT_KEY"` names an environment variable holding a secret of at least 32 bytes
   (`node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`); the audit chain then becomes an HMAC chain that
   cannot be rewritten without that secret. Without it the signer prints a warning. In code: `auditKey` on `SpendGuard` and `SignerService`;

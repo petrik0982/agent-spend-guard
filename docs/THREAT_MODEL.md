@@ -57,6 +57,7 @@ Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to
 | 25 | Network attacker reads or alters guard-to-signer traffic | none built in; deploy on a private network | none | plain HTTP carries the bearer token. **OPEN** |
 | 26 | Host with the signer is compromised | container hardening only | none | the key is in an env file. Out of scope; **OPEN** for mainnet |
 | 27 | Slow request flood against the signer | body limit 16 KiB, header timeout | `signer.test.ts` | no global rate limit or connection cap. **OPEN** |
+| 28 | A leaked monitoring or watchdog credential is used to restart or read the signer | separate `halt` and `stats` tokens that can neither sign nor resume | `signer-roles.test.ts` (9 mutants killed) | the `admin` token still does everything on the admin routes; tokens never expire; behind a proxy the logged address is the proxy |
 
 ## What this model does not cover
 

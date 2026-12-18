@@ -44,7 +44,10 @@ What this project does **not** protect against. If one of these matters to you, 
   recovers until someone calls `resume()`, and `onAuditFailure` (default `console.error`) is called. A half-written
   last line is never appended to: the next write fails with `AuditWriteError` until the file is repaired. Not tested:
   a disk that fills mid-line on the real file system, and a log on a network drive.
-- **Token rotation and roles.** One static token per agent, one admin token that can both halt and resume.
+- **Tokens.** Static bearer tokens: rotation means editing the config and restarting the signer (two hashes may be valid at
+  once, so no agent is cut off), there is no expiry, no per-token rate limit and no revocation list apart from removing the
+  hash. Roles are three: agent, admin, and the narrow `halt` / `stats` tokens. The address in the audit log is the TCP peer,
+  which behind a proxy or a Docker bridge is the proxy; `x-forwarded-for` is deliberately not trusted.
 - **Allow-lists are required, but their content is yours.** `SpendGuard` refuses to start with an empty `allowedHosts` or
   `allowedPayTo` unless `allowAnyHost` / `allowAnyPayee` is passed (audited, with a warning). A list that is too wide
   (`*.com`) is accepted; the guard cannot judge it. Wildcards match subdomains only, never the bare domain.
