@@ -1,0 +1,40 @@
+# docker compose run --rm demo      -> side-by-side demo, no network or wallet needed
+# docker compose run --rm test      -> typecheck + all tests
+# docker compose up mock-server     -> hostile mock x402 API on http://localhost:4020 (try /weather, /greedy, /drain ...)
+services:
+  demo:
+    build: { context: ., target: demo }
+  test:
+    build: { context: ., target: base }
+    command: sh -c "npm run typecheck && npm test"
+  mock-server:
+    build: { context: ., target: base }
+    command: npx tsx examples/mock-x402-server.ts
+    environment: { PORT: "4020" }
+    ports: ["127.0.0.1:4020:4020"]
+  # Real Base Sepolia check. Needs .env with AGENT_PRIVATE_KEY (testnet key funded with testnet USDC).
+  live:
+    build: { context: ., target: base }
+    command: npm run live
+    env_file: [{ path: .env, required: false }]
+    environment: { NODE_NO_WARNINGS: "1" }
+    volumes: ["./data:/app/data"]
+
+  # --- Remote-signer mode: the key lives ONLY in the signer container; the agent gets a URL and a token. ---
+  # 1) npm run signer:init (or: docker compose run --rm live npm run signer:init)   2) docker compose up -d signer
+  # 3) docker compose run --rm live-remote
+  signer:
+    build: { context: ., target: base }
+    command: npx tsx src/signer/cli.ts serve --config /app/signer-data/signer.config.json
+    env_file: [{ path: .signer.env, required: false }]
+    environment: { NODE_NO_WARNINGS: "1" }
+    volumes: ["./signer-data:/app/signer-data"]
+    ports: ["127.0.0.1:4030:4030"]   # for admin calls from your own machine only
+    restart: unless-stopped
+  live-remote:
+    build: { context: ., target: base }
+    command: npm run live
+    env_file: [{ path: .agent.env, required: false }]
+    environment: { NODE_NO_WARNINGS: "1" }
+    volumes: ["./data:/app/data"]
+    depends_on: [signer]

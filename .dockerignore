@@ -1,0 +1,10 @@
+node_modules
+dist
+data
+.git
+*.log
+.env
+.signer.env
+.agent.env
+.admin.env
+signer-data

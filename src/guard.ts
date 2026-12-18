@@ -1,0 +1,264 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { x402Client } from "@x402/core/client";
+import { AuditLog, type AuditOptions } from "./audit.js";
+import { formatAtomic } from "./money.js";
+import { evaluate, evaluateStateless, findAssetRule, parseHttpUrl, resolvePolicy, type ResolvedPolicy } from "./policy.js";
+import { MemoryStore, type SpendStore } from "./store.js";
+import type { ApprovalRequest, Decision, GuardPolicy, PaymentInput, SpendRecord } from "./types.js";
+
+const DAY_MS = 86_400_000;
+/** Extra seconds an unconfirmed authorization keeps counting after its stated validity (clock skew, slow facilitators). */
+const EXPIRY_GRACE_MS = 60_000;
+
+export interface GuardOptions {
+  policy: GuardPolicy;
+  store?: SpendStore;
+  /** Where to write the tamper-evident audit log (JSON lines). Omit for memory only. */
+  auditPath?: string;
+  onAuditEvent?: AuditOptions["onEvent"];
+  /** Called when a payment needs a human. Return true to allow. With no approver, such payments are denied. */
+  approver?: (req: ApprovalRequest) => Promise<boolean> | boolean;
+  approvalTimeoutMs?: number;
+  /** If this file exists, every payment is denied. `touch` it from anywhere to stop an agent. */
+  killSwitchFile?: string;
+  now?: () => number;
+}
+
+interface FetchContext {
+  requestUrl: string;
+  /** URL of the response that carried the 402, after redirects. */
+  finalUrl?: string;
+}
+
+export class SpendGuard {
+  readonly audit: AuditLog;
+  readonly policy: ResolvedPolicy;
+  private store: SpendStore;
+  private now: () => number;
+  private als = new AsyncLocalStorage<FetchContext>();
+  private pending = new Map<string, string[]>();
+
+  constructor(private opts: GuardOptions) {
+    this.policy = resolvePolicy(opts.policy);
+    this.store = opts.store ?? new MemoryStore();
+    this.now = opts.now ?? Date.now;
+    const ao: AuditOptions = { now: this.now };
+    if (opts.auditPath) ao.path = opts.auditPath;
+    if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
+    this.audit = new AuditLog(ao);
+    this.audit.append("guard_started", { assets: this.policy.assets.map((a) => `${a.symbol}@${a.network}`) });
+  }
+
+  // ---------------------------------------------------------------- integration
+
+  /** Register the guard on an official x402 client. Call once per client. */
+  attach(client: x402Client): this {
+    client.registerPolicy((_v, reqs) => {
+      const kept = reqs.filter((r) =>
+        evaluateStateless(this.policy, { url: "", network: r.network, asset: r.asset, amount: r.amount, payTo: r.payTo, scheme: r.scheme, maxTimeoutSeconds: r.maxTimeoutSeconds }).action === "allow",
+      );
+      if (kept.length !== reqs.length) this.audit.append("options_filtered", { offered: reqs.length, kept: kept.length });
+      return kept;
+    });
+    client.onBeforePaymentCreation(async (ctx) => this.beforePayment(ctx.paymentRequired.resource.url, ctx.selectedRequirements));
+    client.onAfterPaymentCreation(async (ctx) => this.afterSigned(ctx.paymentRequired.resource.url, ctx.selectedRequirements));
+    client.onPaymentCreationFailure(async (ctx) => {
+      this.release(ctx.paymentRequired.resource.url, ctx.selectedRequirements, ctx.error.message);
+    });
+    client.onPaymentResponse(async (ctx) => {
+      const url = ctx.paymentPayload.resource?.url ?? ctx.paymentRequired?.resource.url ?? "";
+      this.afterResponse(url, ctx.requirements, ctx.settleResponse, ctx.error);
+    });
+    return this;
+  }
+
+  /**
+   * Build a fetch that pays for 402s under this guard's rules.
+   *   const payFetch = guard.fetch(fetch, (f) => wrapFetchWithPayment(f, client));
+   * It records which host actually asked for money (after redirects), so a hostile server cannot
+   * claim to be someone else inside its 402 body.
+   */
+  fetch(base: typeof globalThis.fetch, wrapWithPayment: (f: typeof globalThis.fetch) => typeof globalThis.fetch): typeof globalThis.fetch {
+    const inner: typeof globalThis.fetch = async (input, init) => {
+      const res = await base(input, init);
+      const ctx = this.als.getStore();
+      if (ctx && res.url) ctx.finalUrl = res.url;
+      return res;
+    };
+    const paid = wrapWithPayment(inner);
+    return (input, init) => {
+      const requestUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      return this.als.run({ requestUrl }, () => paid(input, init));
+    };
+  }
+
+  // ------------------------------------------------------------------ controls
+
+  halt(reason = "manual"): void {
+    this.store.setFlag("halted", reason);
+    this.audit.append("halted", { reason });
+  }
+  resume(): void {
+    this.store.setFlag("halted", undefined);
+    this.audit.append("resumed");
+  }
+  haltedReason(): string | undefined {
+    const f = this.store.getFlag("halted");
+    if (f !== undefined) return f;
+    if (this.opts.killSwitchFile && existsSync(this.opts.killSwitchFile)) return `kill switch file ${this.opts.killSwitchFile} exists`;
+    return undefined;
+  }
+
+  /** Current budget picture, for dashboards and tests. */
+  stats() {
+    const now = this.now();
+    const recs = this.store.atomically((tx) => tx.since(now - DAY_MS));
+    return {
+      halted: this.haltedReason(),
+      assets: this.policy.assets.map((a) => {
+        const mine = recs.filter((r) => r.network === a.network && r.asset.toLowerCase() === a.asset && (r.state === "settled" || ((r.state === "reserved" || r.state === "signed") && now < r.expiresAt)));
+        const used = mine.reduce((s, r) => s + BigInt(r.amount), 0n);
+        return { symbol: a.symbol, network: a.network, used24h: formatAtomic(used, a.decimals), dailyBudget: formatAtomic(a.dailyBudget, a.decimals), remaining24h: formatAtomic(BigInt(a.dailyBudget) > used ? BigInt(a.dailyBudget) - used : 0n, a.decimals) };
+      }),
+    };
+  }
+
+  // --------------------------------------------------------------------- hooks
+
+  private key(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
+    return `${url}|${r.network}|${r.asset.toLowerCase()}|${r.amount}|${r.payTo.toLowerCase()}`;
+  }
+
+  private inputFrom(url: string, r: { network: string; asset: string; amount: string; payTo: string; scheme: string; maxTimeoutSeconds: number }): PaymentInput {
+    const ctx = this.als.getStore();
+    const input: PaymentInput = { url, network: r.network, asset: r.asset, amount: r.amount, payTo: r.payTo, scheme: r.scheme, maxTimeoutSeconds: r.maxTimeoutSeconds };
+    const actual = ctx?.finalUrl ?? ctx?.requestUrl;
+    if (actual) {
+      input.requestUrl = actual;
+      const u = parseHttpUrl(actual);
+      if (u) input.requestHost = u.hostname.toLowerCase();
+    }
+    return input;
+  }
+
+  private decide(input: PaymentInput, approved: boolean): Decision {
+    const halted = this.haltedReason();
+    if (halted) return { action: "deny", code: "HALTED", message: `spending is halted: ${halted}` };
+    const now = this.now();
+    const needsAll = this.policy.assets.some((a) => a.totalBudget !== undefined) || this.policy.approveNewPayees;
+    return this.store.atomically((tx) => {
+      const d = evaluate(this.policy, input, { records: tx.since(needsAll ? 0 : now - DAY_MS), now });
+      return d.action === "approve" && approved ? { action: "allow" as const } : d;
+    });
+  }
+
+  private async beforePayment(url: string, r: { network: string; asset: string; amount: string; payTo: string; scheme: string; maxTimeoutSeconds: number }): Promise<void | { abort: true; reason: string }> {
+    const input = this.inputFrom(url, r);
+    const view = { url, host: input.requestHost ?? parseHttpUrl(url)?.hostname ?? "", payTo: r.payTo, network: r.network, asset: r.asset, amount: r.amount };
+    let decision = this.decide(input, false);
+    let approved = false;
+
+    if (decision.action === "approve") {
+      const rule = findAssetRule(this.policy, r.network, r.asset);
+      const symbol = rule?.symbol ?? r.asset;
+      const display = `${formatAtomic(r.amount, rule?.decimals ?? 0)} ${symbol}`;
+      if (!this.opts.approver) {
+        decision = { action: "deny", code: "NEEDS_APPROVAL_NO_APPROVER", message: `${decision.reason}, and no approver is configured` };
+      } else {
+        const req: ApprovalRequest = { id: randomUUID(), reason: decision.reason, url, host: view.host, payTo: r.payTo, network: r.network, asset: r.asset, symbol, amount: r.amount, display };
+        this.audit.append("approval_requested", { id: req.id, ...view, reason: req.reason });
+        const verdict = await this.askApprover(req);
+        this.audit.append("approval_" + verdict, { id: req.id });
+        if (verdict === "granted") { approved = true; decision = this.decide(input, true); }
+        else decision = { action: "deny", code: verdict === "timeout" ? "APPROVAL_TIMEOUT" : "APPROVAL_DENIED", message: `human approval ${verdict}` };
+      }
+    }
+
+    if (decision.action !== "allow") {
+      const code = decision.action === "deny" ? decision.code : "UNKNOWN";
+      const message = decision.action === "deny" ? decision.message : "not allowed";
+      this.audit.append("payment_denied", { ...view, code, message });
+      return { abort: true, reason: `Payment blocked by spend guard [${code}]: ${message}` };
+    }
+
+    // Reserve under the same atomic section that re-checks the budget, so parallel requests cannot overspend together.
+    const now = this.now();
+    const id = randomUUID();
+    const reserved = this.store.atomically((tx) => {
+      const needsAll = this.policy.assets.some((a) => a.totalBudget !== undefined) || this.policy.approveNewPayees;
+      const d = evaluate(this.policy, input, { records: tx.since(needsAll ? 0 : now - DAY_MS), now });
+      const ok = d.action === "allow" || (d.action === "approve" && approved);
+      if (!ok) return d;
+      const rec: SpendRecord = {
+        id, createdAt: now, expiresAt: now + r.maxTimeoutSeconds * 1000 + EXPIRY_GRACE_MS, state: "reserved",
+        network: r.network, asset: r.asset, amount: r.amount, payTo: r.payTo, scheme: r.scheme, host: view.host, url: input.requestUrl ?? url,
+      };
+      tx.insert(rec);
+      return d;
+    });
+    if (reserved.action === "deny") {
+      this.audit.append("payment_denied", { ...view, code: reserved.code, message: reserved.message });
+      return { abort: true, reason: `Payment blocked by spend guard [${reserved.code}]: ${reserved.message}` };
+    }
+    const k = this.key(url, r);
+    this.pending.set(k, [...(this.pending.get(k) ?? []), id]);
+    this.audit.append("payment_reserved", { id, ...view });
+  }
+
+  private afterSigned(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
+    const id = this.peek(url, r);
+    if (!id) return;
+    this.store.atomically((tx) => tx.update(id, { state: "signed" }));
+    this.audit.append("payment_signed", { id });
+  }
+
+  private release(url: string, r: { network: string; asset: string; amount: string; payTo: string }, error: string) {
+    const id = this.take(url, r);
+    if (!id) return;
+    this.store.atomically((tx) => tx.update(id, { state: "failed" }));
+    this.audit.append("payment_failed_before_signing", { id, error: error.slice(0, 200) });
+  }
+
+  private afterResponse(url: string, r: { network: string; asset: string; amount: string; payTo: string }, settle: { success: boolean; transaction: string; amount?: string; errorReason?: string } | undefined, error: Error | undefined) {
+    const id = this.take(url, r);
+    if (!id) return;
+    if (settle?.success) {
+      const patch: { state: "settled"; txHash: string; amount?: string } = { state: "settled", txHash: settle.transaction };
+      // Never record more than we reserved; the facilitator cannot talk the guard into a bigger number.
+      if (settle.amount && /^[0-9]+$/.test(settle.amount) && BigInt(settle.amount) <= BigInt(r.amount)) patch.amount = settle.amount;
+      this.store.atomically((tx) => tx.update(id, patch));
+      this.audit.append("payment_settled", { id, tx: settle.transaction, amount: patch.amount ?? r.amount });
+    } else if (settle && !settle.success) {
+      this.store.atomically((tx) => tx.update(id, { state: "failed" }));
+      this.audit.append("payment_settlement_failed", { id, reason: settle.errorReason ?? "unknown" });
+    } else {
+      // Fail closed: the signed authorization may still be spendable until it expires, so it keeps counting.
+      this.audit.append("payment_unconfirmed", { id, error: error?.message.slice(0, 200) ?? "no settlement receipt" });
+    }
+  }
+
+  private peek(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
+    return this.pending.get(this.key(url, r))?.[0];
+  }
+  private take(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
+    const k = this.key(url, r);
+    const q = this.pending.get(k);
+    const id = q?.shift();
+    if (q && q.length === 0) this.pending.delete(k);
+    return id;
+  }
+
+  private async askApprover(req: ApprovalRequest): Promise<"granted" | "denied" | "timeout"> {
+    const timeoutMs = this.opts.approvalTimeoutMs ?? 120_000;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const timeout = new Promise<"timeout">((res) => { timer = setTimeout(() => res("timeout"), timeoutMs); });
+      const ask = (async () => this.opts.approver?.(req))().then((ok) => (ok === true ? ("granted" as const) : ("denied" as const)), () => "denied" as const);
+      return await Promise.race([ask, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+}

@@ -1,0 +1,131 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { SignerService } from "./service.js";
+import { SignerDenied } from "./typed-data.js";
+
+export interface SignerServerOptions {
+  host?: string;
+  port?: number;
+  /** Largest accepted request body in bytes. Default 16 KiB; a real authorization is under 1 KiB. */
+  maxBodyBytes?: number;
+  /** Failed authentications per client address per minute before it is locked out for a minute. Default 10. */
+  maxAuthFailuresPerMinute?: number;
+  now?: () => number;
+}
+
+class BodyTooLarge extends Error {}
+
+function readBody(req: IncomingMessage, max: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let over = false;
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => {
+      if (over) return; // discard the rest; the connection is closed after the 413 is sent
+      size += c.length;
+      if (size > max) { over = true; chunks.length = 0; reject(new BodyTooLarge()); return; }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function send(res: ServerResponse, status: number, body: unknown) {
+  const s = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(s), "cache-control": "no-store" });
+  res.end(s);
+}
+const fail = (res: ServerResponse, status: number, code: string, message: string) => send(res, status, { error: { code, message } });
+
+/**
+ * Minimal JSON/HTTP front for SignerService. Bind it to localhost or a private network only; it is not meant
+ * to face the internet. Agent routes need an agent bearer token, admin routes need the admin token.
+ */
+export function createSignerServer(svc: SignerService, opts: SignerServerOptions = {}): { server: Server; listen(): Promise<{ url: string }> ; close(): Promise<void> } {
+  const maxBody = opts.maxBodyBytes ?? 16 * 1024;
+  const maxFails = opts.maxAuthFailuresPerMinute ?? 10;
+  const now = opts.now ?? Date.now;
+  const fails = new Map<string, { n: number; since: number }>();
+
+  const failedAuth = (ip: string) => {
+    const t = now();
+    const f = fails.get(ip);
+    if (!f || t - f.since > 60_000) fails.set(ip, { n: 1, since: t });
+    else f.n++;
+  };
+  const locked = (ip: string) => {
+    const f = fails.get(ip);
+    if (!f) return false;
+    if (now() - f.since > 60_000) { fails.delete(ip); return false; }
+    return f.n >= maxFails;
+  };
+
+  const server = createServer(async (req, res) => {
+    const ip = req.socket.remoteAddress ?? "unknown";
+    try {
+      const url = new URL(req.url ?? "/", "http://signer");
+      if (req.method === "GET" && url.pathname === "/healthz") return send(res, 200, { ok: true });
+
+      if (locked(ip)) return fail(res, 429, "TOO_MANY_FAILURES", "too many failed authentications; try again later");
+      const m = /^Bearer ([A-Za-z0-9_-]{16,200})$/.exec(String(req.headers.authorization ?? ""));
+      const token = m?.[1];
+      const agent = token ? svc.authenticateAgent(token) : undefined;
+      const admin = token ? svc.isAdmin(token) : false;
+      if (!agent && !admin) { failedAuth(ip); return fail(res, 401, "UNAUTHORIZED", "missing or invalid token"); }
+
+      // ---- agent routes -----------------------------------------------------
+      if (url.pathname === "/v1/address" && req.method === "GET") {
+        if (!agent) return fail(res, 403, "FORBIDDEN", "agent token required");
+        return send(res, 200, { address: svc.address });
+      }
+      if (url.pathname === "/v1/sign-typed-data" && req.method === "POST") {
+        if (!agent) return fail(res, 403, "FORBIDDEN", "agent token required");
+        if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return fail(res, 415, "BAD_CONTENT_TYPE", "send application/json");
+        const body = await readBody(req, maxBody);
+        let parsed: unknown;
+        try { parsed = JSON.parse(body); } catch { return fail(res, 400, "BAD_JSON", "body is not valid JSON"); }
+        const signature = await svc.signTypedData(agent, parsed);
+        return send(res, 200, { signature });
+      }
+
+      // ---- admin routes -------------------------------------------------------
+      if (url.pathname === "/v1/halt" && req.method === "POST") {
+        if (!admin) return fail(res, 403, "FORBIDDEN", "admin token required");
+        svc.halt(url.searchParams.get("reason")?.slice(0, 100) || "admin request");
+        return send(res, 200, { halted: svc.haltedReason() });
+      }
+      if (url.pathname === "/v1/resume" && req.method === "POST") {
+        if (!admin) return fail(res, 403, "FORBIDDEN", "admin token required");
+        svc.resume();
+        return send(res, 200, { halted: svc.haltedReason() ?? null });
+      }
+      if (url.pathname === "/v1/stats" && req.method === "GET") {
+        if (!admin) return fail(res, 403, "FORBIDDEN", "admin token required");
+        return send(res, 200, svc.stats(url.searchParams.get("agent") ?? undefined));
+      }
+      return fail(res, 404, "NOT_FOUND", "no such route");
+    } catch (e) {
+      if (e instanceof BodyTooLarge) {
+        res.once("finish", () => req.destroy());
+        res.setHeader("connection", "close");
+        return fail(res, 413, "BODY_TOO_LARGE", `body exceeds ${maxBody} bytes`);
+      }
+      if (e instanceof SignerDenied) return fail(res, e.status, e.code, e.message);
+      return fail(res, 500, "INTERNAL", "internal error"); // never leak stack traces or key material
+    }
+  });
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 10_000;
+
+  return {
+    server,
+    listen: () => new Promise((resolve) => {
+      server.listen(opts.port ?? 0, opts.host ?? "127.0.0.1", () => {
+        const a = server.address() as AddressInfo;
+        resolve({ url: `http://${opts.host === "0.0.0.0" ? "127.0.0.1" : (opts.host ?? "127.0.0.1")}:${a.port}` });
+      });
+    }),
+    close: () => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); }),
+  };
+}

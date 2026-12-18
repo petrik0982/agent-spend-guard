@@ -1,0 +1,180 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import type { PrivateKeyAccount } from "viem/accounts";
+import { AuditLog, type AuditOptions } from "../audit.js";
+import { formatAtomic } from "../money.js";
+import { evaluate, resolvePolicy, type ResolvedPolicy } from "../policy.js";
+import { MemoryStore, type SpendStore } from "../store.js";
+import type { GuardPolicy, PaymentInput } from "../types.js";
+import { parseTransferAuthorization, SignerDenied } from "./typed-data.js";
+
+const DAY_MS = 86_400_000;
+
+export const sha256Hex = (s: string) => createHash("sha256").update(s).digest("hex");
+export function tokenMatches(token: string, expectedSha256: string): boolean {
+  const a = Buffer.from(sha256Hex(token), "hex");
+  const b = Buffer.from(expectedSha256, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Signer-side policy: only what a signer can know from the signed message itself.
+ * Host rules need the request URL, which the signer never sees; enforce those in the agent-side SpendGuard.
+ */
+export type SignerPolicy = Omit<GuardPolicy, "allowedHosts" | "blockedHosts" | "requireHttps" | "allowInsecureLocalhost" | "requireResourceHostMatch">;
+
+export interface SignerAgent {
+  /** sha256 hex of the agent's bearer token (see `signer token`). The token itself is never stored. */
+  tokenSha256: string;
+  policy: SignerPolicy;
+}
+
+export interface SignerOptions {
+  account: PrivateKeyAccount;
+  agents: Record<string, SignerAgent>;
+  adminTokenSha256: string;
+  store?: SpendStore;
+  auditPath?: string;
+  onAuditEvent?: AuditOptions["onEvent"];
+  killSwitchFile?: string;
+  now?: () => number;
+  /** How far in the future validAfter may be (seconds). Default 60. */
+  maxValidAfterSkewSeconds?: number;
+}
+
+/**
+ * Holds the private key and signs x402 payment authorizations only when they satisfy the calling agent's policy.
+ * Budgets are tracked here, not in the agent, so a fully compromised agent can obtain at most its remaining budget.
+ *
+ * Every signature is counted as spent for the full 24h window. A signed authorization may be settled at any
+ * moment before validBefore and the signer cannot see the chain, so it never "gives back" budget for payments that
+ * seem to have failed (an agent could lie about that). Payments that failed upstream therefore use budget until the
+ * window rolls over.
+ */
+export class SignerService {
+  readonly audit: AuditLog;
+  private store: SpendStore;
+  private now: () => number;
+  private policies = new Map<string, ResolvedPolicy>();
+
+  constructor(private opts: SignerOptions) {
+    this.store = opts.store ?? new MemoryStore();
+    this.now = opts.now ?? Date.now;
+    if (!/^[0-9a-f]{64}$/.test(opts.adminTokenSha256)) throw new Error("adminTokenSha256 must be a sha256 hex digest");
+    for (const [id, a] of Object.entries(opts.agents)) {
+      if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(id)) throw new Error(`bad agent id ${JSON.stringify(id)}`);
+      if (!/^[0-9a-f]{64}$/.test(a.tokenSha256)) throw new Error(`agent ${id}: tokenSha256 must be a sha256 hex digest`);
+      const p = a.policy as Record<string, unknown>;
+      for (const k of ["allowedHosts", "blockedHosts", "requireHttps", "allowInsecureLocalhost", "requireResourceHostMatch"]) {
+        if (k in p) throw new Error(`agent ${id}: "${k}" cannot be enforced by a signer (it never sees URLs); set it on the agent-side SpendGuard`);
+      }
+      this.policies.set(id, resolvePolicy({ ...a.policy, requireHttps: false, requireResourceHostMatch: false, duplicateWindowSeconds: a.policy.duplicateWindowSeconds ?? 0 }));
+    }
+    const ao: AuditOptions = { now: this.now };
+    if (opts.auditPath) ao.path = opts.auditPath;
+    if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
+    this.audit = new AuditLog(ao);
+    this.audit.append("signer_started", { address: opts.account.address, agents: Object.keys(opts.agents) });
+  }
+
+  get address(): `0x${string}` { return this.opts.account.address; }
+
+  /** Resolve a bearer token to an agent id, or undefined. Checks every agent so timing does not reveal which one matched. */
+  authenticateAgent(token: string): string | undefined {
+    let found: string | undefined;
+    for (const [id, a] of Object.entries(this.opts.agents)) if (tokenMatches(token, a.tokenSha256) && !found) found = id;
+    return found;
+  }
+  isAdmin(token: string): boolean { return tokenMatches(token, this.opts.adminTokenSha256); }
+
+  haltedReason(): string | undefined {
+    const f = this.store.getFlag("halted");
+    if (f !== undefined) return f;
+    if (this.opts.killSwitchFile && existsSync(this.opts.killSwitchFile)) return `kill switch file ${this.opts.killSwitchFile} exists`;
+    return undefined;
+  }
+  halt(reason = "manual") { this.store.setFlag("halted", reason); this.audit.append("halted", { reason }); }
+  resume() { this.store.setFlag("halted", undefined); this.audit.append("resumed"); }
+
+  stats(agentId?: string) {
+    const now = this.now();
+    const recs = this.store.atomically((tx) => tx.since(now - DAY_MS));
+    const ids = agentId ? [agentId] : Object.keys(this.opts.agents);
+    return {
+      address: this.address,
+      halted: this.haltedReason(),
+      agents: ids.map((id) => {
+        const pol = this.policies.get(id);
+        return {
+          agent: id,
+          assets: (pol?.assets ?? []).map((a) => {
+            const used = recs.filter((r) => r.host === id && r.network === a.network && r.asset.toLowerCase() === a.asset && r.state === "signed").reduce((s, r) => s + BigInt(r.amount), 0n);
+            const budget = BigInt(a.dailyBudget);
+            return { symbol: a.symbol, signed24h: formatAtomic(used, a.decimals), dailyBudget: formatAtomic(budget, a.decimals), remaining24h: formatAtomic(budget > used ? budget - used : 0n, a.decimals) };
+          }),
+        };
+      }),
+    };
+  }
+
+  /** Validate and sign one x402 "exact" authorization for `agentId`. Throws SignerDenied. */
+  async signTypedData(agentId: string, raw: unknown): Promise<`0x${string}`> {
+    try {
+      return await this.signInner(agentId, raw);
+    } catch (e) {
+      if (e instanceof SignerDenied) {
+        this.audit.append("sign_denied", { agent: agentId, code: e.code, message: e.message.slice(0, 200) });
+      }
+      throw e;
+    }
+  }
+
+  private async signInner(agentId: string, raw: unknown): Promise<`0x${string}`> {
+    const pol = this.policies.get(agentId);
+    if (!pol) throw new SignerDenied("UNKNOWN_AGENT", "unknown agent", 401);
+    const halted = this.haltedReason();
+    if (halted) throw new SignerDenied("HALTED", `signing is halted: ${halted}`);
+
+    const p = parseTransferAuthorization(raw);
+    if (p.from !== this.address.toLowerCase()) throw new SignerDenied("FROM_MISMATCH", "authorization is not from this signer's address");
+
+    const nowMs = this.now();
+    const nowSec = BigInt(Math.floor(nowMs / 1000));
+    if (p.validBefore <= nowSec) throw new SignerDenied("EXPIRED", "authorization is already expired");
+    const skew = BigInt(this.opts.maxValidAfterSkewSeconds ?? 60);
+    if (p.validAfter > nowSec + skew) throw new SignerDenied("VALID_AFTER_FUTURE", "validAfter is too far in the future");
+    const validitySeconds = Number(p.validBefore - nowSec);
+
+    const input: PaymentInput = {
+      url: "https://signer.invalid/", network: p.network, asset: p.asset, amount: p.value.toString(), payTo: p.to, scheme: "exact",
+      maxTimeoutSeconds: validitySeconds,
+    };
+
+    const needsAll = pol.assets.some((a) => a.totalBudget !== undefined) || pol.approveNewPayees;
+    const outcome = this.store.atomically((tx) => {
+      if (tx.get(p.nonce)) return { code: "NONCE_REUSED", message: "this nonce was already signed" } as const;
+      const mine = tx.since(needsAll ? 0 : nowMs - DAY_MS).filter((r) => r.host === agentId)
+        // A signature may be settled any time before validBefore and we cannot see the chain: count it for the whole window.
+        .map((r) => (r.state === "signed" ? { ...r, expiresAt: Number.MAX_SAFE_INTEGER } : r));
+      const d = evaluate(pol, input, { records: mine, now: nowMs });
+      if (d.action === "deny") return { code: d.code, message: d.message } as const;
+      if (d.action === "approve") return { code: "APPROVAL_REQUIRED", message: `${d.reason}; the signer has no approver, so the request is refused` } as const;
+      tx.insert({
+        id: p.nonce, createdAt: nowMs, expiresAt: Number(p.validBefore) * 1000, state: "signed", network: p.network, asset: p.asset,
+        amount: input.amount, payTo: p.to, scheme: "exact", host: agentId, url: `agent:${agentId}`,
+      });
+      return undefined;
+    });
+    if (outcome) throw new SignerDenied(outcome.code, outcome.message);
+
+    try {
+      const signature = await this.opts.account.signTypedData(p.typedData);
+      this.audit.append("signed", { agent: agentId, nonce: p.nonce, to: p.to, asset: p.asset, network: p.network, amount: input.amount, validBefore: p.validBefore.toString() });
+      return signature;
+    } catch (e) {
+      this.store.atomically((tx) => tx.update(p.nonce, { state: "failed" }));
+      this.audit.append("sign_error", { agent: agentId, nonce: p.nonce, error: e instanceof Error ? e.message.slice(0, 200) : "unknown" });
+      throw new SignerDenied("SIGN_ERROR", "signing failed", 500);
+    }
+  }
+}
