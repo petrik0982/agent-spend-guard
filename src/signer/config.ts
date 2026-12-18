@@ -7,6 +7,8 @@ export interface SignerConfig {
   keyFile?: string;
   dbPath?: string;
   auditPath?: string;
+  /** Name of the environment variable that holds the audit HMAC key (the key itself never goes into this file). */
+  auditKeyEnv?: string;
   killSwitchFile?: string;
   adminTokenSha256: string;
   agents: Record<string, SignerAgent>;
@@ -19,7 +21,7 @@ export interface ServeFlags {
   stdoutAudit: boolean;
 }
 
-const TOP_KEYS = ["listen", "keyFile", "dbPath", "auditPath", "killSwitchFile", "adminTokenSha256", "agents"] as const;
+const TOP_KEYS = ["listen", "keyFile", "dbPath", "auditPath", "auditKeyEnv", "killSwitchFile", "adminTokenSha256", "agents"] as const;
 const LISTEN_KEYS = ["host", "port"] as const;
 
 /**
@@ -66,11 +68,15 @@ export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig
     throw new Error("config.auditPath is required: a signer that holds a key must keep its audit trail. For development only, start with --stdout-audit");
   }
 
+  const auditKeyEnv = str("auditKeyEnv");
+  if (auditKeyEnv !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(auditKeyEnv)) throw new Error("config.auditKeyEnv must be the NAME of an environment variable (letters, digits, underscore), not the key itself");
+
   const out: SignerConfig = { listen: { host, port }, adminTokenSha256: c.adminTokenSha256, agents: c.agents as Record<string, SignerAgent> };
   const keyFile = str("keyFile"), killSwitchFile = str("killSwitchFile");
   if (keyFile) out.keyFile = keyFile;
   if (dbPath) out.dbPath = dbPath;
   if (auditPath) out.auditPath = auditPath;
+  if (auditKeyEnv) out.auditKeyEnv = auditKeyEnv;
   if (killSwitchFile) out.killSwitchFile = killSwitchFile;
   return out;
 }

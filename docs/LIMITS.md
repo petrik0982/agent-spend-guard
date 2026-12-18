@@ -30,8 +30,13 @@ What this project does **not** protect against. If one of these matters to you, 
 - **TLS and client certificates for the signer.** It speaks plain HTTP; bind it to a private network or put a TLS proxy in front.
 - **Key protection.** The signer reads its key from an environment variable or a file; there is no KMS/HSM support.
   The container is hardened, but a key on disk is a key on disk. Do not use a mainnet key.
-- **Audit log integrity.** The hash chain is unkeyed SHA-256: it detects edits and deleted lines, not a rewrite of
-  the whole file, and not a truncated tail. Ship entries off the machine (`onAuditEvent`) if you need that.
+- **Audit log integrity.** Without `auditKey` the chain is plain SHA-256: it detects edits and deleted lines, not a
+  rewrite of the whole file (measured in `test/audit-keyed.test.ts`). With `auditKey` (HMAC-SHA-256, at least 32 bytes) a
+  rewrite needs the key. The key protects against someone who can change the file but cannot read the process
+  environment (a backup, a shared volume, another account); it does **not** protect against root on the machine that
+  runs the signer, which can read both. A cut-off tail is detected only if you kept the last position
+  (`audit.head`) somewhere else and pass it to `verifyFile(path, { head })`. There is no key rotation: a new key means
+  a new log file. The key is not stretched or derived; use random bytes. Ship entries off the machine (`onAuditEvent`) for more.
   Concurrent writers to one file are re-synchronised but can still race; use one file per process.
 - **When the audit log cannot be written** (tested with injected failures and one real deleted directory): before a
   signature exists the payment is refused (`AUDIT_UNAVAILABLE`) and the reservation is given back. After a signature

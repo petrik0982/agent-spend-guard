@@ -51,6 +51,13 @@ if (cmd === "keygen") {
   const opts: ConstructorParameters<typeof SignerService>[0] = { account, agents: cfg.agents, adminTokenSha256: cfg.adminTokenSha256 };
   if (cfg.dbPath) { mkdirSync(dirname(cfg.dbPath), { recursive: true }); opts.store = new SqliteStore(cfg.dbPath); }
   if (cfg.auditPath) { mkdirSync(dirname(cfg.auditPath), { recursive: true }); opts.auditPath = cfg.auditPath; }
+  if (cfg.auditKeyEnv) {
+    const k = process.env[cfg.auditKeyEnv];
+    if (!k || Buffer.byteLength(k) < 32) { console.error(`${cfgPath}: environment variable ${cfg.auditKeyEnv} (config.auditKeyEnv) must hold an audit key of at least 32 bytes`); process.exit(1); }
+    opts.auditKey = k;
+  } else {
+    console.warn("warning: no auditKeyEnv: the audit chain is plain SHA-256, so whoever can write the file can rewrite it undetected.");
+  }
   if (cfg.killSwitchFile) opts.killSwitchFile = cfg.killSwitchFile;
   if (!cfg.dbPath) console.warn("warning: --ephemeral: budgets, rate limits and nonces are kept in memory and reset on restart. Development only.");
   if (!cfg.auditPath) {
