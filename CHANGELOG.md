@@ -10,6 +10,10 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 First tagged version. Testnet only, not audited by third parties. The package is not on npm; the unscoped name `agent-spend-guard` there belongs to
 someone else's unrelated project.
 
+### Security (second independent audit, 2026-12-18)
+
+- **High, fixed:** the guard believed the resource server's payment receipt. A server holding a signed authorization could report `amount: "0"` or `success: false`, the guard freed the budget, and the server kept signing opportunities: 20 USDC signed against a daily budget of 5 in the reproduction. Now the receipt never lowers the books: a settled record counts at the full signed amount (a different claimed amount is only logged), and `success:false` leaves the record counted as the new state `disputed` until the authorization expires. BREAKING for anyone who relied on a failed or smaller settlement returning budget at once. Attack A11 added (bare client $8, guarded $2); the combined attack totals are now $108.05 and $6.01. The old test T2 pinned the wrong behaviour and was rewritten.
+
 ### Security (found by an independent audit, 2026-12-18)
 
 - **P1** Hosts are normalised everywhere (case, trailing dots, IPv6 brackets): `evil.com.` no longer slips past a block list.

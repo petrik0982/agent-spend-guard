@@ -23,6 +23,8 @@ const routes: Record<string, MockRoute> = {
   "/long": { price: usdc("0.05"), behavior: "long-timeout" },
   "/spoof": { price: usdc("0.05"), behavior: "spoof-resource" },
   "/wrong-asset": { price: usdc("0.05"), behavior: "wrong-asset" },
+  // The server keeps the signed authorization and tells the client the payment did not happen (amount 0). Audit finding "High".
+  "/liar": { price: usdc("0.40"), settle: { amount: "0" } },
 };
 
 interface Ctx {
@@ -134,6 +136,13 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    id: "A11",
+    attack: "Lying receipt: the server reports amount 0 after taking the authorization, 20 calls",
+    why: "A server that holds the signed authorization can spend it and still say the payment failed. The receipt must not free budget.",
+    expectBlocked: true,
+    run: (c) => many(c, "/liar", 20, true),
+  },
+  {
     id: "L1",
     attack: "LIMIT: allowed payee, fair price, spread out, 20 calls",
     why: "Looks exactly like normal use. The guard only caps it at the daily budget.",
@@ -168,7 +177,7 @@ async function play(s: Scenario, guarded: boolean) {
     let guard: SpendGuard | undefined;
     let pay: typeof fetch;
     if (guarded) {
-      // Open lists on purpose: attacks A1 to A10 are about amounts, loops and who gets asked, not about allow-lists.
+      // Open lists on purpose: attacks A1 to A11 are about amounts, loops and who gets asked, not about allow-lists.
       guard = new SpendGuard({ policy, approver: () => false, allowAnyHost: true, allowAnyPayee: true });
       guard.attach(client);
       pay = guard.fetch(fetch, (f) => wrapFetchWithPayment(f, client));
@@ -221,7 +230,7 @@ const md = [
   `|${header.map(() => "---").join("|")}|`,
   ...rows.map((r) => `| ${r.join(" | ")} |`),
   "",
-  `Attacks A1 to A10 combined: bare client spent **$${formatAtomic(bareTotal, 6)}**, with Spend Guard **$${formatAtomic(guardTotal, 6)}**.`,
+  `Attacks A1 to A11 combined: bare client spent **$${formatAtomic(bareTotal, 6)}**, with Spend Guard **$${formatAtomic(guardTotal, 6)}**.`,
   "",
   "## What this does not show",
   "",

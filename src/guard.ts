@@ -4,7 +4,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { x402Client } from "@x402/core/client";
 import { AuditLog, type AuditOptions } from "./audit.js";
 import { formatAtomic } from "./money.js";
-import { evaluate, evaluateStateless, findAssetRule, normalizeHost, parseHttpUrl, resolvePolicy, type ResolvedPolicy } from "./policy.js";
+import {
+  evaluate,
+  evaluateStateless,
+  findAssetRule,
+  normalizeHost,
+  parseHttpUrl,
+  recordCounts,
+  resolvePolicy,
+  type ResolvedPolicy,
+} from "./policy.js";
 import { MemoryStore, type SpendStore } from "./store.js";
 import type { ApprovalRequest, Decision, GuardPolicy, PaymentInput, SpendRecord } from "./types.js";
 
@@ -203,12 +212,7 @@ export class SpendGuard {
     return {
       halted: this.haltedReason(),
       assets: this.policy.assets.map((a) => {
-        const mine = recs.filter(
-          (r) =>
-            r.network === a.network &&
-            r.asset.toLowerCase() === a.asset &&
-            (r.state === "settled" || ((r.state === "reserved" || r.state === "signed") && now < r.expiresAt)),
-        );
+        const mine = recs.filter((r) => r.network === a.network && r.asset.toLowerCase() === a.asset && recordCounts(r, now));
         const used = mine.reduce((s, r) => s + BigInt(r.amount), 0n);
         return {
           symbol: a.symbol,
@@ -417,15 +421,28 @@ export class SpendGuard {
   ) {
     const id = this.take(url, r);
     if (!id) return;
+    // The receipt comes from the resource server, the same party that holds the signed authorization and may submit it to
+    // the chain itself until it expires. For the "exact" scheme the amount is part of the signature, so a receipt can neither
+    // lower the amount nor undo the payment: it is evidence for the log, never an input to the books (audit finding "High").
+    const claimed = settle?.amount;
     if (settle?.success) {
-      const patch: { state: "settled"; txHash: string; amount?: string } = { state: "settled", txHash: settle.transaction };
-      // Never record more than we reserved; the facilitator cannot talk the guard into a bigger number.
-      if (settle.amount && /^[0-9]+$/.test(settle.amount) && BigInt(settle.amount) <= BigInt(r.amount)) patch.amount = settle.amount;
-      this.store.atomically((tx) => tx.update(id, patch));
-      this.auditAfterMoney("payment_settled", { id, tx: settle.transaction, amount: patch.amount ?? r.amount });
+      // Counted for good, and at the full signed amount, whatever amount the receipt names.
+      this.store.atomically((tx) => tx.update(id, { state: "settled", txHash: settle.transaction }));
+      this.auditAfterMoney("payment_settled", {
+        id,
+        tx: settle.transaction,
+        amount: r.amount,
+        ...(claimed !== undefined && claimed !== r.amount ? { claimedAmount: String(claimed).slice(0, 40) } : {}),
+      });
     } else if (settle && !settle.success) {
-      this.store.atomically((tx) => tx.update(id, { state: "failed" }));
-      this.auditAfterMoney("payment_settlement_failed", { id, reason: settle.errorReason ?? "unknown" });
+      // "Disputed", not "failed": the server may be lying and still hold a spendable authorization. It keeps counting until
+      // it expires; after that nobody can spend it and the budget returns by itself.
+      this.store.atomically((tx) => tx.update(id, { state: "disputed" }));
+      this.auditAfterMoney("payment_settlement_failed", {
+        id,
+        reason: (settle.errorReason ?? "unknown").slice(0, 200),
+        counted: "until_expiry",
+      });
     } else {
       // Fail closed: the signed authorization may still be spendable until it expires, so it keeps counting.
       this.auditAfterMoney("payment_unconfirmed", { id, error: error?.message.slice(0, 200) ?? "no settlement receipt" });

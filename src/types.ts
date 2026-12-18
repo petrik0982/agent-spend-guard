@@ -1,4 +1,4 @@
-export type SpendState = "reserved" | "signed" | "settled" | "failed" | "expired";
+export type SpendState = "reserved" | "signed" | "settled" | "disputed" | "failed" | "expired";
 
 export interface SpendRecord {
   id: string;
