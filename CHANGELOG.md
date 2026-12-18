@@ -5,7 +5,9 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 
 ## [Unreleased]
 
-Nothing is tagged or published yet. The package is not on npm; the unscoped name `agent-spend-guard` there belongs to
+## [0.1.0] - 2026-12-18
+
+First tagged version. Testnet only, not audited by third parties. The package is not on npm; the unscoped name `agent-spend-guard` there belongs to
 someone else's unrelated project.
 
 ### Security (found by an independent audit, 2026-12-18)
