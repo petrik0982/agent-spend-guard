@@ -202,6 +202,8 @@ Without Docker: Node 22.13+, `npm ci && npm test && npm run demo`.
 
 ## Honest limits (v0.1)
 
+The full lists: [docs/LIMITS.md](docs/LIMITS.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ERRORS.md](docs/ERRORS.md). Reporting a vulnerability: [SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+
 - **The guard alone runs in the agent's process.** It protects against bugs, loops, prompt injection and hostile servers, but not against an attacker who controls that process: they can read the key. Use the signer service above so the key is never in the agent. The signer itself must still be protected (private network, its own host or container, file permissions on `.signer.env`); someone who takes over the signer host has the key.
 - **Not audited.** Treat as pre-1.0 security software. Review the code (about 800 lines in the core, about 1,350 with the signer service) before relying on it. Issues and reviews welcome.
 - **x402 v2, "exact" scheme.** Tested against a mock server speaking the real wire format, and live on Base Sepolia (public testnet facilitator, real USDC testnet transfers). Mainnet, Solana, the `upto` scheme and other facilitators are untested.

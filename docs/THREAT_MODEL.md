@@ -1,0 +1,64 @@
+# Threat model
+
+Who can do what to whom, what stops it, and which test proves it. A threat with no test is marked **OPEN**: it is
+either unhandled or handled without proof, and `docs/LIMITS.md` says which.
+
+## Assets
+
+| Asset | Why it matters |
+|---|---|
+| The signing key | whoever has it can move all the funds, with no limits |
+| The budgets and the spend records | they are the limit; lose them and the limit resets |
+| The audit log | the only evidence of what was paid and why |
+| Agent and admin tokens | an agent token spends within its policy; the admin token can halt and resume |
+
+## Trust boundaries
+
+```
+resource server  ->  facilitator   (outside our control; may lie, loop, overcharge, impersonate)
+       |
+   agent process  (LLM-driven, steerable by prompt injection; runs SpendGuard)
+       |  bearer token, plain HTTP in this version
+   signer process (holds the key; its own limits per agent)
+       |
+   operator (halt/resume, tokens, files)
+```
+
+## Threats
+
+Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to A10, L1) unless stated.
+
+| # | Attacker and action | Control | Proof | Residual risk |
+|---|---|---|---|---|
+| 1 | Server lists a huge option first | options filtered by policy; per-payment cap | attack A1; `policy.test.ts` | none known |
+| 2 | Agent loops on one URL | duplicate window; rate limit; daily budget | A2, A9; `guard.integration.test.ts` | a loop slower than the window is stopped only by rate and budget |
+| 3 | Price rises call by call | per-payment cap; approval above a threshold | A3 | within the cap it is paid |
+| 4 | Prompt-injected agent pays a new address | payee allow-list (guard and signer); new-payee approval (guard only) | A4; `hardening.test.ts` P2 | without an allow-list any payee is allowed by the guard |
+| 5 | Server asks for a signature valid for 24 h | `maxTimeoutSeconds` | A5; `policy.test.ts` | none known |
+| 6 | Server claims another host in its 402 | request host comes from the real request; mismatch check | A6; `guard.integration.test.ts` | needs `guard.fetch()` |
+| 7 | Block-list bypass by spelling (`evil.com.`, case) | host normalisation | `hardening.test.ts` P1 (300 seeded cases) | patterns without `*.` do not cover subdomains (documented) |
+| 8 | Server asks for an unlisted token | asset allow-list | A7 | none known |
+| 9 | Many mid-size calls drain the budget | rolling 24 h budget, atomic reserve | A8; T2 to T5 in `guard.regressions.test.ts` | spend that looks legitimate is capped, not stopped (L1) |
+| 10 | Parallel burst races the budget check | reserve and check in one atomic section | A9; parallel-request tests; `multiprocess.test.ts` (8 processes, exact 5) | none known |
+| 11 | Operator must stop everything now | kill switch (`halt()`, stop file, admin route) | A10 | none known |
+| 12 | Stolen agent token asks the signer for a Permit | signer signs only EIP-3009 `TransferWithAuthorization` with an exact field layout | `signer.test.ts`; T8 in `signer.regressions.test.ts` | none known |
+| 13 | Stolen agent token pays itself | per-agent payee list is mandatory | `hardening.test.ts` P2 | an operator who sets `allowAnyPayee` accepts this |
+| 14 | Stolen agent token spends up to the limit | per-agent budget kept in the signer; every signature counts for 24 h | T7; `signer.test.ts` | the agent's remaining budget is lost in the worst case |
+| 15 | Brute-forcing tokens | tokens made by the CLI are 256-bit random (an operator can choose weaker ones; 16 characters is the minimum accepted), sha256 stored, constant-time compare, lockout of bad tokens per address | `signer.test.ts` lockout test | a valid token is never locked out, so lockout cannot be used to block an agent |
+| 16 | Signer restarts to forget budgets | durable store and audit file are required; `--ephemeral` says so loudly | `hardening.test.ts` P3 | an operator who chooses `--ephemeral` accepts this |
+| 17 | Typo in the config silently drops a rule | unknown keys are errors | `hardening.test.ts` P4; `signer-config.test.ts` | semantic mistakes (a too-high limit) are not caught |
+| 18 | Several processes share one budget | `BEGIN IMMEDIATE`; open-time retry | `multiprocess.test.ts` | one file, one machine; no distributed lock |
+| 19 | Facilitator reports a bigger amount | recorded amount never exceeds the reservation | T2 | a lie about whether it settled is not detected |
+| 20 | Payment succeeds but no receipt arrives | counted until validity plus grace expires | T5; "no-receipt" test | the budget may be under-used for a while |
+| 21 | Audit log edited afterwards | SHA-256 hash chain | `audit.test.ts`; swap and duplicate pins | whole-file rewrite and tail truncation are undetected (unkeyed chain). **OPEN** |
+| 22 | Two writers corrupt the log | re-sync before append | `audit.test.ts` | the window between size check and write is a race. **OPEN** |
+| 23 | Audit file cannot be written (disk full, permissions) | not specified | none | behaviour mid-payment is untested. **OPEN** |
+| 24 | Redirect after payment forwards the payment header | not specified | none | hypothesis from the audit (P11). **OPEN** |
+| 25 | Network attacker reads or alters guard-to-signer traffic | none built in; deploy on a private network | none | plain HTTP carries the bearer token. **OPEN** |
+| 26 | Host with the signer is compromised | container hardening only | none | the key is in an env file. Out of scope; **OPEN** for mainnet |
+| 27 | Slow request flood against the signer | body limit 16 KiB, header timeout | `signer.test.ts` | no global rate limit or connection cap. **OPEN** |
+
+## What this model does not cover
+
+Smart-contract risk of the token, facilitator or chain failures, key generation quality, supply-chain attacks on
+dependencies (dependabot and `npm audit` reduce this, they do not remove it), and legal or tax questions.

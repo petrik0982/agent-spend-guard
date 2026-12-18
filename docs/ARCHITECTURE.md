@@ -1,0 +1,77 @@
+# Architecture
+
+## Two barriers
+
+1. **SpendGuard**, inside the agent's process. It plugs into the official x402 client through its hooks and decides
+   before every signature. It protects against bugs, loops, prompt injection and hostile servers. It cannot protect against
+   someone who controls the process, because the key is next to it.
+2. **Signer**, a separate process or container. The key lives only there. The agent gets a URL and a token. The signer
+   signs one kind of message and applies the agent's own limits, so even a fully compromised agent gets at most its
+   remaining budget.
+
+The policy functions (`src/policy.ts`) are pure and shared: the guard and the signer call the same `evaluate`.
+
+## Modules
+
+| File | Role |
+|---|---|
+| `src/policy.ts` | pure rules: `resolvePolicy` (validation, strict keys), `normalizeHost`, `hostMatches`, `evaluateStateless`, `evaluate` |
+| `src/guard.ts` | glue to the x402 client hooks; real request host via `AsyncLocalStorage`; reserve, approve, record |
+| `src/store.ts`, `src/store-sqlite.ts` | spend records: `MemoryStore`; `SqliteStore` (own entry point `/sqlite`) |
+| `src/audit.ts` | JSON-lines log with a SHA-256 hash chain |
+| `src/money.ts`, `src/types.ts` | strict atomic-unit integers (strings and `BigInt`), types |
+| `src/signer/typed-data.ts` | strict parser for the one EIP-712 message the signer signs |
+| `src/signer/service.ts` | tokens, per-agent policy, nonce memory, budgets, signing |
+| `src/signer/server.ts` | small HTTP front: limits, lockout, admin routes |
+| `src/signer/config.ts` | strict validation of `signer.config.json` |
+| `src/signer/remote.ts`, `cli.ts`, `init.ts` | agent-side client; command line; one-time key split |
+
+## Life of a payment record
+
+```
+reserved --signed--> signed --settled--> settled
+   |                    |
+   |                    +--(no receipt)--> stays counted until validity + 60 s, then expires
+   +--(signing throws)--> failed          failed (also: facilitator reports success:false)
+```
+
+A record counts as spent while it is `settled`, or `reserved`/`signed` and not yet expired. `failed` records do not
+count. In the signer every signature counts for 24 h (`docs/MUTATION-LEDGER.md`, T7).
+
+## Hook sequence in the guard
+
+1. `registerPolicy`: drop payment options the stateless rules refuse (`options_filtered`), so the client can fall back to a fair one.
+2. `onBeforePaymentCreation`: build the input (real request URL and host), run `evaluate`; if a human is needed, ask the
+   approver (with a timeout); then **reserve inside the same atomic section that re-checks the budget** (`payment_reserved`).
+3. `onAfterPaymentCreation`: mark the first unsigned reservation for this payment `signed`.
+4. `onPaymentCreationFailure`: mark it `failed` (`payment_failed_before_signing`).
+5. `onPaymentResponse`: receipt present and `success` goes to `settled` (amount capped at the reservation); `success:false`
+   goes to `failed`; no receipt keeps the record counted (`payment_unconfirmed`).
+
+## Invariants
+
+Any change that breaks one of these is rejected.
+
+| # | Invariant | Where it lives |
+|---|---|---|
+| I1 | What is not allowed is refused: unknown asset, network, scheme, bad amount, missing approver, missing request context | `policy.ts`, `guard.ts` |
+| I2 | Reserve and budget check are one atomic operation | `store.atomically` |
+| I3 | The host comes from the real request, not from the 402 body | `guard.ts` |
+| I4 | Amounts are strict integer strings and `BigInt` | `money.ts`, `typed-data.ts` |
+| I5 | The signer signs only `TransferWithAuthorization` with the exact field layout | `typed-data.ts` |
+| I6 | Every signature counts for 24 h | `signer/service.ts` |
+| I7 | A nonce is signed at most once, across agents | `signer/service.ts` |
+| I8 | A payment whose outcome is unknown stays in the budget until it expires | `guard.ts` |
+| I9 | A resolved policy is frozen | `policy.ts` |
+| I10 | Errors do not leak keys, stacks or tokens; tokens are stored hashed and compared in constant time | `signer/` |
+
+## Failure behaviour
+
+| Event | What happens | Tested |
+|---|---|---|
+| signing throws (dead remote signer) | reservation released, `payment_failed_before_signing` | yes (T4) |
+| the process dies between reserve and signature | by design the reservation stays counted until its expiry (SQLite store); a crash test does not exist | **no** |
+| the audit file cannot be written | an exception is raised inside a hook; what the SDK and the books do next is not specified or tested | **no** |
+| the database is busy | up to 5 s wait, then an error | open-time yes; in use partly |
+| the signer is down | the agent's payments fail and nothing is signed (same path as above) | via T4 |
+| the clock jumps | records use the injected clock in tests; real clock jumps are not simulated | **no** |

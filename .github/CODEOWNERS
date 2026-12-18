@@ -1,0 +1,8 @@
+# Review requests go to the maintainer. Making review mandatory needs branch protection
+# (Settings, Branches, "Require review from Code Owners"), which only the repository owner can switch on.
+*                    @petrik0982
+/src/signer/         @petrik0982
+/src/policy.ts       @petrik0982
+/src/audit.ts        @petrik0982
+/Dockerfile          @petrik0982
+/.github/            @petrik0982

@@ -1,0 +1,35 @@
+# Changelog
+
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
+Before 1.0, any change to a default that loosens or tightens what a policy allows is marked **BREAKING**, even in a minor version.
+
+## [Unreleased]
+
+Nothing is tagged or published yet. The package is not on npm; the unscoped name `agent-spend-guard` there belongs to
+someone else's unrelated project.
+
+### Security (found by an independent audit, 2026-12-18)
+
+- **P1** Hosts are normalised everywhere (case, trailing dots, IPv6 brackets): `evil.com.` no longer slips past a block list.
+- **P2** BREAKING: the signer refuses an agent without a non-empty `allowedPayTo` unless `allowAnyPayee: true` (written to the audit log). `signer:init` no longer defaults to a burn address.
+- **P3** BREAKING: the signer CLI requires `dbPath` and `auditPath`; `--ephemeral` and `--stdout-audit` exist for development.
+- **P4** BREAKING: unknown keys in a policy, an asset rule, an agent entry or `signer.config.json` are errors, with a "did you mean" hint.
+- **P5** BREAKING: `SqliteStore` moved to `@petrik0982/agent-spend-guard/sqlite`; importing the package root no longer loads `node:sqlite`. Minimum Node is now 22.13.
+
+### Fixed
+
+- Opening one SQLite file from many processes at once failed with "database is locked" (found by the Node 22.13 CI job).
+- Parallel identical payments could be matched to the wrong reservation.
+- The audit chain broke when several writers shared a file (reduced; see `docs/LIMITS.md`).
+- A legitimate agent sharing an IP address with an attacker could be locked out of the signer.
+- `signer` with `approveNewPayees` always denied; it is now rejected at start-up.
+
+### Added
+
+- Hardened signer container image (compiled code only, user `node`, read-only filesystem, no capabilities, limits).
+- Regression tests for every audit finding, a multi-process race test, `docs/MUTATION-LEDGER.md`, coverage floor, Node 22.13/22/24 CI matrix, packed-install check, CodeQL, dependabot, a daily Stryker run.
+- `SECURITY.md`, `CONTRIBUTING.md`, `docs/THREAT_MODEL.md`, `docs/ARCHITECTURE.md`, `docs/LIMITS.md`, `docs/ERRORS.md`.
+
+### Changed
+
+- The package is named `@petrik0982/agent-spend-guard`.

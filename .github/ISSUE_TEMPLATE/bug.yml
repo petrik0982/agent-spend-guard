@@ -1,0 +1,25 @@
+name: Bug report
+description: Something behaves differently from what the README or docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "If this lets someone bypass a limit or move money, stop and use the private security report instead (see SECURITY.md)."
+  - type: input
+    id: version
+    attributes: { label: Version or commit, placeholder: "e.g. main at 9800010" }
+    validations: { required: true }
+  - type: input
+    id: node
+    attributes: { label: Node version (node -v) }
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, and what did you expect }
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The policy, the request or typed data, the output. Remove tokens and keys.
+    validations: { required: true }
