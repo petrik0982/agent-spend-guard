@@ -31,13 +31,13 @@ The policy functions (`src/policy.ts`) are pure and shared: the guard and the si
 ```
 reserved --signed--> signed --settled--> settled
    |                    |
-   |                    +--(no receipt)--> stays counted until validity + 60 s, then expires
-   |                    +--(receipt success:false)--> disputed: counted until validity + 60 s, then expires
+   |                    +--(no receipt)--> stays counted for 24 h
+   |                    +--(receipt success:false)--> disputed: counted for 24 h
    +--(signing throws)--> failed
 ```
 
-A record counts as spent while it is `settled`, or `reserved`/`signed`/`disputed` and not yet expired. Only `failed`
-(a signature was never made) and expired records do not count. In the signer every signature counts for 24 h (`docs/MUTATION-LEDGER.md`, T7).
+A record counts as spent while it is `settled`, or `reserved` (until validity + 60 s: no signature exists yet) or `signed`/`disputed` (24 h from the signature: it may have been
+spent without our knowledge). Only `failed` (a signature was never made) and records past those windows do not count. In the signer every signature counts for 24 h (`docs/MUTATION-LEDGER.md`, T7).
 
 ## Hook sequence in the guard
 
@@ -49,7 +49,7 @@ A record counts as spent while it is `settled`, or `reserved`/`signed`/`disputed
 5. `onPaymentResponse`: the receipt is written by the resource server, which holds the signed authorization, so it is
    evidence and never an input to the books. `success` goes to `settled` at the full reserved amount (a different
    `amount` in the receipt is logged as `claimedAmount` and ignored); `success:false` goes to `disputed` and keeps counting
-   until the authorization expires; no receipt keeps the record counted (`payment_unconfirmed`).
+   for 24 h; no receipt keeps the record counted (`payment_unconfirmed`).
 
 ## Invariants
 
@@ -64,7 +64,7 @@ Any change that breaks one of these is rejected.
 | I5 | The signer signs only `TransferWithAuthorization` with the exact field layout | `typed-data.ts` |
 | I6 | Every signature counts for 24 h | `signer/service.ts` |
 | I7 | A nonce is signed at most once, across agents | `signer/service.ts` |
-| I8 | A payment whose outcome is unknown stays in the budget until it expires | `guard.ts` |
+| I8 | A payment whose outcome is unknown (no receipt, or a receipt we do not believe) stays in the budget for 24 h | `guard.ts` |
 | I9 | A resolved policy is frozen | `policy.ts` |
 | I11 | Nothing a server says in a receipt lowers the books before the authorization expires | `guard.ts` (`afterResponse`) |
 | I10 | Errors do not leak keys, stacks or tokens; tokens are stored hashed and compared in constant time | `signer/` |

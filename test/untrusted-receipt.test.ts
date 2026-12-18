@@ -61,7 +61,7 @@ describe("a lying receipt cannot free budget (I1, I2)", () => {
     expect(counted).toBe(BigInt(usdc("1")) * BigInt(r.scheme.signed.length));
   });
 
-  it("a payment that really was refused stays on the books until its authorization expires, then returns", async () => {
+  it("a refused payment keeps counting after its authorization expired, for the full 24 h window, then returns", async () => {
     let t = 1_800_000_000_000;
     const store = new MemoryStore();
     const r = await rig(
@@ -73,13 +73,15 @@ describe("a lying receipt cannot free budget (I1, I2)", () => {
       },
     );
     open.push(r);
+    const t0 = t;
     await r.pay(`${r.server.url}/f`).catch(() => undefined);
     expect(records(store)[0]!.state).toBe("disputed");
     expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "1" });
-    const rec = records(store)[0]!;
-    t = rec.expiresAt - 1;
+    t = t0 + 10 * 60_000; // far past the validity of the authorization: the server could have spent it before that
     expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "1" });
-    t = rec.expiresAt;
+    t = t0 + 86_400_000 - 1_000;
+    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "1" });
+    t = t0 + 86_400_000 + 1_000;
     expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "0" });
   });
 
@@ -95,6 +97,6 @@ describe("a lying receipt cannot free budget (I1, I2)", () => {
     const refused = (await drain({ success: false, errorReason: "x" })).r.guard.audit.entries.filter(
       (e) => e.event === "payment_settlement_failed",
     )[0]!;
-    expect(refused.data).toMatchObject({ reason: "x", counted: "until_expiry" });
+    expect(refused.data).toMatchObject({ reason: "x", counted: "24h" });
   });
 });

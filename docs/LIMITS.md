@@ -20,12 +20,11 @@ What this project does **not** protect against. If one of these matters to you, 
 - **Budgets are in token units, not dollars.** There is no price oracle; use stablecoins. Each asset has its own
   budget, so three assets can spend three budgets.
 - **We cannot see the chain.** A signed authorization may be settled any time before it expires, so the signer counts every
-  signature as spent for 24 h and the guard counts an unconfirmed payment until validity plus 60 s has passed. This can
+  signature as spent for 24 h and the guard counts an unconfirmed payment for 24 h too. This can
   under-use the budget; it never over-uses it.
 - **We do not read the chain.** The receipt is written by the resource server, which holds the signed authorization and
   can submit it itself, so the guard ignores what it says about the amount or the outcome: a signed payment counts in full
-  until the authorization expires. The price is that an honestly failed payment holds its budget for up to the
-  authorization lifetime plus 60 s. A chain check (`authorizationState`) that would release it earlier is not built.
+  until the authorization expires. The price is that a payment we cannot confirm holds its budget for 24 h, like every signature in the signer.
 
 ## Not built yet
 

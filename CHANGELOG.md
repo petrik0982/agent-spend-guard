@@ -12,6 +12,7 @@ someone else's unrelated project.
 
 ### Security (second independent audit, 2026-12-18)
 
+- **Unconfirmed payments count 24 h, BREAKING:** the first fix released a refused or unanswered payment when its authorization expired, but the server could have submitted it before then and never said so, so "expired" proved nothing about the money. Now a payment with a signature and no believable outcome counts for the full 24 h window, like the signer does. Test T5 was rewritten for that.
 - **W4, fixed:** responses are matched to reservations by the authorization nonce, not by the order they arrive in; with two identical payments in flight the receipts could land on each other's records.
 - **W3, fixed, BREAKING:** a validity below 10 s (or below the policy maximum when that is smaller), a fraction, NaN or a non-number is refused as `TIMEOUT_INVALID`; before, a reservation could be born already expired and stop counting while its signature existed.
 
