@@ -33,6 +33,12 @@ What this project does **not** protect against. If one of these matters to you, 
 - **Audit log integrity.** The hash chain is unkeyed SHA-256: it detects edits and deleted lines, not a rewrite of
   the whole file, and not a truncated tail. Ship entries off the machine (`onAuditEvent`) if you need that.
   Concurrent writers to one file are re-synchronised but can still race; use one file per process.
+- **When the audit log cannot be written** (tested with injected failures and one real deleted directory): before a
+  signature exists the payment is refused (`AUDIT_UNAVAILABLE`) and the reservation is given back. After a signature
+  exists the result is kept, the spend stays counted, and the guard or signer halts; it stays halted after the disk
+  recovers until someone calls `resume()`, and `onAuditFailure` (default `console.error`) is called. A half-written
+  last line is never appended to: the next write fails with `AuditWriteError` until the file is repaired. Not tested:
+  a disk that fills mid-line on the real file system, and a log on a network drive.
 - **Token rotation and roles.** One static token per agent, one admin token that can both halt and resume.
 - **Defaults are permissive for hosts and recipients.** With no `allowedHosts` and no `allowedPayTo`, the guard allows any
   (the signer, by contrast, refuses to start without a payee list). A strict mode is planned.
