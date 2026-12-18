@@ -1,0 +1,54 @@
+/**
+ * T6 of the independent audit: the budget must hold when several PROCESSES share one SQLite file.
+ *
+ * Why a process test: node:sqlite is synchronous, so inside one process nothing can interleave and a missing
+ * transaction guarantee would never show. The README promises that several processes sharing a database cannot
+ * overspend together; only separate processes can break that promise. The mutant that motivated this test changed
+ * BEGIN IMMEDIATE to BEGIN (a deferred transaction that reads first and takes the write lock later).
+ *
+ * Experiment: 8 workers start at the same millisecond and each asks for 30 signatures of 1 USDC against a daily
+ * budget of 5 USDC. Hypothesis: exactly 5 are granted in total, the rest are refused, and no worker sees a database error.
+ */
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { generatePrivateKey } from "viem/accounts";
+
+const dirs: string[] = [];
+afterEach(() => { dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })); });
+
+interface Report { granted: number; refused: number; errors: number; errorSamples: string[] }
+
+function worker(db: string, attempts: number, startAt: number, key: string): Promise<Report> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--import", "tsx", join(process.cwd(), "test/support/spend-worker.ts"), db, String(attempts), String(startAt)],
+      { env: { ...process.env, WORKER_KEY: key, NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", (b) => (out += b));
+    child.stderr.on("data", (b) => (err += b));
+    child.on("close", (code) => {
+      if (code !== 0) return reject(new Error(`worker exited ${code}: ${err}`));
+      resolve(JSON.parse(out.trim().split("\n").pop() as string) as Report);
+    });
+  });
+}
+
+describe("T6: several processes share one budget", () => {
+  it("8 processes racing for a 5-signature budget get exactly 5", async () => {
+    const d = mkdtempSync(join(tmpdir(), "mp-")); dirs.push(d);
+    const db = join(d, "shared.db");
+    const key = generatePrivateKey();
+    // Create the schema once before the race, so the race is about spending and not about CREATE TABLE.
+    const { SqliteStore } = await import("../src/store-sqlite.js");
+    new SqliteStore(db).close();
+    const startAt = Date.now() + 2500; // generous: each worker needs about a second to load its modules
+    const reports = await Promise.all(Array.from({ length: 8 }, () => worker(db, 30, startAt, key)));
+    const sum = (k: "granted" | "refused" | "errors") => reports.reduce((s, r) => s + r[k], 0);
+    expect(reports.flatMap((r) => r.errorSamples)).toEqual([]);
+    expect(sum("errors")).toBe(0);
+    expect(sum("granted")).toBe(5);
+    expect(sum("refused")).toBe(8 * 30 - 5);
+  }, 60_000);
+});

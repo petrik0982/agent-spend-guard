@@ -1,0 +1,118 @@
+/**
+ * Tests T1 to T5 of the independent audit (2026-12-18): behaviour of the guard that earlier tests left unpinned.
+ *
+ * How the gaps were found: the auditor broke the code by hand, one line at a time, and looked for changes that
+ * no test noticed ("surviving mutants"). Each test below kills one of them. The comment above each test names the
+ * line that was broken and what the test claims about the payment books. Every test asserts three things where it
+ * makes sense: what the caller saw, what was signed, and what the books say afterwards.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { MemoryStore, usdc } from "../src/index.js";
+import { policy, rig, type Rig } from "./helpers.js";
+
+const open: Rig[] = [];
+const make = async (...a: Parameters<typeof rig>) => { const r = await rig(...a); open.push(r); return r; };
+afterEach(async () => { await Promise.all(open.splice(0).map((r) => r.server.close())); });
+
+const records = (store: MemoryStore) => store.atomically((tx) => tx.since(0));
+const events = (r: Rig, name: string) => r.guard.audit.entries.filter((e) => e.event === name);
+
+// T1. Mutant: in afterSigned() the "not signed yet" filter was removed, so the first queued id was marked every time.
+// Hypothesis: two identical payments in flight at once (same url, payee and amount, duplicate window off, slow server)
+// are tracked separately: each gets its own "signed" event and each ends up settled with its own transaction.
+describe("T1: identical payments in flight at the same time keep separate records", () => {
+  it("two concurrent identical calls: two distinct signed ids, two settled records", async () => {
+    const store = new MemoryStore();
+    const r = await make({ "/slow": { price: usdc("0.10"), delayMs: 150 } }, policy({ duplicateWindowSeconds: 0 }), { store });
+    const [a, b] = await Promise.all([r.pay(`${r.server.url}/slow`), r.pay(`${r.server.url}/slow`)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(r.scheme.signed).toHaveLength(2);
+    const signedIds = events(r, "payment_signed").map((e) => e.data.id);
+    expect(signedIds).toHaveLength(2);
+    expect(new Set(signedIds).size).toBe(2); // the mutant reports the same id twice
+    const rows = records(store);
+    expect(rows.map((x) => x.state)).toEqual(["settled", "settled"]);
+    expect(new Set(rows.map((x) => x.txHash)).size).toBe(2);
+    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "0.2" });
+  });
+});
+
+// T2. Mutant: in afterResponse() the check "settled amount <= reserved amount" was removed.
+// Hypothesis: whatever amount the facilitator reports, the books never record more than was reserved; a smaller number
+// frees the difference; anything that is not a plain non-negative integer string is ignored.
+describe("T2: the settled amount can only lower the books, never raise them", () => {
+  const price = usdc("0.10"); // 100000 atomic units
+  const run = async (settleAmount: string) => {
+    const store = new MemoryStore();
+    const r = await make({ "/p": { price, settle: { amount: settleAmount } } }, policy(), { store });
+    const res = await r.pay(`${r.server.url}/p`);
+    expect(res.status).toBe(200);
+    return records(store)[0]!;
+  };
+  it("reported amount above the reservation is capped at the reservation", async () => {
+    expect((await run("999999999")).amount).toBe(price);
+  });
+  it("reported amount below the reservation is recorded, freeing budget", async () => {
+    const row = await run("40000");
+    expect(row.amount).toBe("40000");
+    expect(row.state).toBe("settled");
+  });
+  it.each(["1e3", "-1", "0x10", "1.5", " 5", ""])("reported amount %j is ignored", async (weird) => {
+    expect((await run(weird)).amount).toBe(price);
+  });
+});
+
+// T3. Mutant: `if (settle?.success)` became `if (settle)`.
+// Hypothesis: a receipt that says success:false never counts as a completed payment. Whatever the SDK does with the
+// HTTP response, the record must not end up "settled", and the audit log must carry the facilitator's reason.
+describe("T3: a failed settlement is not recorded as paid", () => {
+  it("success:false leaves no settled record and logs the reason", async () => {
+    const store = new MemoryStore();
+    const r = await make({ "/f": { price: usdc("0.10"), settle: { success: false, errorReason: "insufficient_funds" } } }, policy(), { store });
+    await r.pay(`${r.server.url}/f`).catch(() => undefined);
+    const rows = records(store);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.state).toBe("failed");
+    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "0" });
+    const failed = events(r, "payment_settlement_failed");
+    expect(failed).toHaveLength(1);
+    expect(String(failed[0]!.data.reason)).toContain("insufficient_funds");
+    expect(events(r, "payment_settled")).toHaveLength(0);
+  });
+});
+
+// T4. Mutant: release() no longer moved the record to "failed".
+// Hypothesis: if signing throws, nothing was signed, the reservation is released, the audit log says so, and the very
+// same payment can be made right afterwards (the duplicate check ignores failed attempts).
+describe("T4: a failed signing attempt gives the budget back", () => {
+  it("releases the reservation and allows an immediate retry", async () => {
+    const store = new MemoryStore();
+    const r = await make({ "/s": { price: usdc("0.10") } }, policy(), { store });
+    r.scheme.failNext = 1;
+    await r.pay(`${r.server.url}/s`).catch(() => undefined);
+    expect(r.scheme.signed).toHaveLength(0);
+    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "0" });
+    expect(records(store).map((x) => x.state)).toEqual(["failed"]);
+    expect(events(r, "payment_failed_before_signing")).toHaveLength(1);
+    const again = await r.pay(`${r.server.url}/s`);
+    expect(again.status).toBe(200);
+    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "0.1" });
+  });
+});
+
+// T5. Mutant: EXPIRY_GRACE_MS = 60_000 became 0.
+// Hypothesis: a payment that never got a receipt keeps counting as spent until its authorization (60 s here) plus a
+// 60 s grace period has passed, and not a second longer. Checked with an injected clock on both sides of the line.
+describe("T5: an unconfirmed payment counts until validity plus grace has passed", () => {
+  it("counts at +119 s, is released at +121 s", async () => {
+    let now = 1_800_000_000_000;
+    const r = await make({ "/n": { price: usdc("1"), behavior: "no-receipt" } }, policy(), { now: () => now });
+    const t0 = now;
+    expect((await r.pay(`${r.server.url}/n`)).status).toBe(200);
+    expect(events(r, "payment_unconfirmed")).toHaveLength(1);
+    now = t0 + 60_000 + 59_000;
+    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "1" });
+    now = t0 + 60_000 + 61_000;
+    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "0" });
+  });
+});

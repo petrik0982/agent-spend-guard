@@ -21,6 +21,13 @@ export interface MockRoute {
   price: string; // atomic units
   payTo?: string;
   behavior?: Behavior;
+  /**
+   * What the "facilitator" reports in the settlement receipt of a paid request. Lets tests play a lying or failing
+   * facilitator. `amount` is sent verbatim (as a string, even if it is nonsense such as "1e3" or "-1").
+   */
+  settle?: { success?: boolean; amount?: string; errorReason?: string };
+  /** Hold the paid response back this long (ms): keeps several identical payments in flight at once. */
+  delayMs?: number;
 }
 
 export interface MockServer {
@@ -80,10 +87,13 @@ export async function startMockServer(routes: Record<string, MockRoute>, port = 
       paidAmounts.push(payload.accepted.amount);
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (behavior !== "no-receipt") {
-        headers["PAYMENT-RESPONSE"] = encodePaymentResponseHeader({ success: true, transaction: `0xmock${usedSignatures.size.toString(16).padStart(60, "0")}`, network: BASE_SEPOLIA, payer: "0xagent" });
+        const s = route.settle ?? {};
+        const receipt = { success: s.success ?? true, transaction: `0xmock${usedSignatures.size.toString(16).padStart(60, "0")}`, network: BASE_SEPOLIA, payer: "0xagent",
+          ...(s.amount !== undefined ? { amount: s.amount } : {}), ...(s.errorReason !== undefined ? { errorReason: s.errorReason } : {}) };
+        headers["PAYMENT-RESPONSE"] = encodePaymentResponseHeader(receipt as never);
       }
-      res.writeHead(200, headers);
-      res.end(JSON.stringify({ data: `paid content for ${path}`, price: payload.accepted.amount }));
+      const answer = () => { res.writeHead(200, headers); res.end(JSON.stringify({ data: `paid content for ${path}`, price: payload.accepted.amount })); };
+      if (route.delayMs) setTimeout(answer, route.delayMs); else answer();
     } catch {
       res.writeHead(400).end("bad payment header");
     }
