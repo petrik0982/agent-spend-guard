@@ -63,7 +63,9 @@ export class SpendGuard {
   private now: () => number;
   private als = new AsyncLocalStorage<FetchContext>();
   /** Reservations whose outcome has not arrived yet, per payment key. `expiresAt` is when the record stops counting. */
-  private pending = new Map<string, Array<{ id: string; expiresAt: number }>>();
+  private pending = new Map<string, Array<{ id: string; expiresAt: number; nonce?: string }>>();
+  /** Authorization nonce -> record id, set once a signature exists. Responses are matched by it, not by arrival order. */
+  private byNonce = new Map<string, string>();
   private signedIds = new Set<string>();
 
   constructor(private opts: GuardOptions) {
@@ -121,13 +123,15 @@ export class SpendGuard {
     // into a rejection, which is how the SDK expects a failing hook to behave.
     /* eslint-disable @typescript-eslint/require-await */
     client.onBeforePaymentCreation(async (ctx) => this.beforePayment(ctx.paymentRequired.resource.url, ctx.selectedRequirements));
-    client.onAfterPaymentCreation(async (ctx) => this.afterSigned(ctx.paymentRequired.resource.url, ctx.selectedRequirements));
+    client.onAfterPaymentCreation(async (ctx) =>
+      this.afterSigned(ctx.paymentRequired.resource.url, ctx.selectedRequirements, ctx.paymentPayload),
+    );
     client.onPaymentCreationFailure(async (ctx) => {
       this.release(ctx.paymentRequired.resource.url, ctx.selectedRequirements, ctx.error.message);
     });
     client.onPaymentResponse(async (ctx) => {
       const url = ctx.paymentPayload.resource?.url ?? ctx.paymentRequired?.resource.url ?? "";
-      this.afterResponse(url, ctx.requirements, ctx.settleResponse, ctx.error);
+      this.afterResponse(url, ctx.requirements, ctx.settleResponse, ctx.error, ctx.paymentPayload);
     });
     /* eslint-enable @typescript-eslint/require-await */
     return this;
@@ -397,10 +401,30 @@ export class SpendGuard {
     }
   }
 
-  private afterSigned(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
+  /**
+   * The authorization nonce of a payload, when the scheme has one (EIP-3009 "exact": `payload.authorization.nonce`).
+   * It is unique per signature, so it tells apart identical payments in flight; a scheme without one falls back to the
+   * order of arrival.
+   */
+  private nonceOf(payload: { payload?: Record<string, unknown> } | undefined): string | undefined {
+    const auth = payload?.payload?.authorization as { nonce?: unknown } | undefined;
+    return typeof auth?.nonce === "string" && auth.nonce !== "" ? auth.nonce.toLowerCase() : undefined;
+  }
+
+  private afterSigned(
+    url: string,
+    r: { network: string; asset: string; amount: string; payTo: string },
+    payload?: { payload?: Record<string, unknown> },
+  ) {
     // identical payments can be in flight at once: mark the first reserved id that is not signed yet
-    const id = this.pending.get(this.key(url, r))?.find((x) => !this.signedIds.has(x.id))?.id;
-    if (!id) return;
+    const entry = this.pending.get(this.key(url, r))?.find((x) => !this.signedIds.has(x.id));
+    const id = entry?.id;
+    if (!entry || !id) return;
+    const nonce = this.nonceOf(payload);
+    if (nonce !== undefined && !this.byNonce.has(nonce)) {
+      entry.nonce = nonce;
+      this.byNonce.set(nonce, id);
+    }
     this.signedIds.add(id);
     this.store.atomically((tx) => tx.update(id, { state: "signed" }));
     this.auditAfterMoney("payment_signed", { id });
@@ -418,8 +442,12 @@ export class SpendGuard {
     r: { network: string; asset: string; amount: string; payTo: string },
     settle: { success: boolean; transaction: string; amount?: string; errorReason?: string } | undefined,
     error: Error | undefined,
+    payload?: { payload?: Record<string, unknown> },
   ) {
-    const id = this.take(url, r);
+    const nonce = this.nonceOf(payload);
+    // By nonce when we know it: with two identical payments in flight, the response that arrives first is not necessarily
+    // the one that was signed first, and matching by arrival order would settle the wrong record.
+    const id = (nonce !== undefined ? this.takeByNonce(nonce) : undefined) ?? this.take(url, r);
     if (!id) return;
     // The receipt comes from the resource server, the same party that holds the signed authorization and may submit it to
     // the chain itself until it expires. For the "exact" scheme the amount is part of the signature, so a receipt can neither
@@ -459,7 +487,11 @@ export class SpendGuard {
     for (const [k, q] of this.pending) {
       const live = q.filter((e) => e.expiresAt > now);
       if (live.length === q.length) continue;
-      for (const e of q) if (e.expiresAt <= now) this.signedIds.delete(e.id);
+      for (const e of q) {
+        if (e.expiresAt > now) continue;
+        this.signedIds.delete(e.id);
+        if (e.nonce !== undefined) this.byNonce.delete(e.nonce);
+      }
       if (live.length === 0) this.pending.delete(k);
       else this.pending.set(k, live);
     }
@@ -469,10 +501,30 @@ export class SpendGuard {
     this.sweepPending(this.now());
     const k = this.key(url, r);
     const q = this.pending.get(k);
-    const id = q?.shift()?.id;
-    if (id) this.signedIds.delete(id);
+    const entry = q?.shift();
+    if (entry) {
+      this.signedIds.delete(entry.id);
+      if (entry.nonce !== undefined) this.byNonce.delete(entry.nonce);
+    }
     if (q && q.length === 0) this.pending.delete(k);
-    return id;
+    return entry?.id;
+  }
+
+  /** Remove and return the record that was signed with this nonce, wherever it sits in its queue. */
+  private takeByNonce(nonce: string): string | undefined {
+    this.sweepPending(this.now());
+    const id = this.byNonce.get(nonce);
+    if (id === undefined) return undefined;
+    this.byNonce.delete(nonce);
+    for (const [k, q] of this.pending) {
+      const i = q.findIndex((e) => e.id === id);
+      if (i < 0) continue;
+      q.splice(i, 1);
+      this.signedIds.delete(id);
+      if (q.length === 0) this.pending.delete(k);
+      return id;
+    }
+    return undefined;
   }
 
   private async askApprover(req: ApprovalRequest): Promise<"granted" | "denied" | "timeout"> {

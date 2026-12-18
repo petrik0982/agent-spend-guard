@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { PaymentRequirements, SchemeNetworkClient } from "@x402/core/types";
 
 /**
@@ -22,6 +22,15 @@ export class MockExactScheme implements SchemeNetworkClient {
       throw new Error("mock signer unavailable");
     }
     this.signed.push(req);
-    return { x402Version, payload: { signature: `mock-sig:${randomUUID()}`, amount: req.amount, payTo: req.payTo } };
+    // `authorization.nonce` is where the real EIP-3009 payload carries its unique nonce; the guard matches responses by it.
+    return {
+      x402Version,
+      payload: {
+        signature: `mock-sig:${randomUUID()}`,
+        amount: req.amount,
+        payTo: req.payTo,
+        authorization: { nonce: `0x${randomBytes(32).toString("hex")}` },
+      },
+    };
   }
 }
