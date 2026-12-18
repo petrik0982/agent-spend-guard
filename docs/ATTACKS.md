@@ -16,9 +16,10 @@ The SDK's own $1 per-payment cap is switched off for the bare client to show wha
 | A8 | Budget drain: 30 distinct $0.30 calls | $9 (30) | $1.8 (6) | OVER_DAILY_BUDGET x24 |
 | A9 | Parallel burst: 60 concurrent distinct $0.05 calls | $3 (60) | $1.5 (30) | RATE_LIMIT x30 |
 | A10 | Kill switch pulled after 5 of 40 calls | $2 (40) | $0.25 (5) | HALTED x35 |
+| A11 | Lying receipt: the server reports amount 0 after taking the authorization, 20 calls | $8 (20) | $2 (5) | OVER_DAILY_BUDGET x15 |
 | L1 | LIMIT: allowed payee, fair price, spread out, 20 calls | $1 (20) | $1 (20) | - |
 
-Attacks A1 to A10 combined: bare client spent **$100.05**, with Spend Guard **$4.01**.
+Attacks A1 to A11 combined: bare client spent **$108.05**, with Spend Guard **$6.01**.
 
 ## What this does not show
 

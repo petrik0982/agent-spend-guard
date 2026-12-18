@@ -191,7 +191,7 @@ const isLocalHost = (raw: string) => {
 
 export function recordCounts(r: SpendRecord, now: number): boolean {
   if (r.state === "settled") return true;
-  if (r.state === "reserved" || r.state === "signed") return now < r.expiresAt;
+  if (r.state === "reserved" || r.state === "signed" || r.state === "disputed") return now < r.expiresAt;
   return false;
 }
 

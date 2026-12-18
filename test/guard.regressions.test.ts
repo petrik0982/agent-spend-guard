@@ -43,28 +43,31 @@ describe("T1: identical payments in flight at the same time keep separate record
   });
 });
 
-// T2. Mutant: in afterResponse() the check "settled amount <= reserved amount" was removed.
-// Hypothesis: whatever amount the facilitator reports, the books never record more than was reserved; a smaller number
-// frees the difference; anything that is not a plain non-negative integer string is ignored.
-describe("T2: the settled amount can only lower the books, never raise them", () => {
+// T2 (rewritten after the audit of 2026-12-18; the original test pinned the opposite and so cemented a hole).
+// Old hypothesis: "a settled amount below the reservation frees budget". That was wrong: the receipt comes from the resource
+// server, which holds the signed authorization and can submit it itself, and with the exact scheme the amount is inside the
+// signature. New hypothesis: whatever amount the receipt names (smaller, larger, zero, malformed), the books record exactly
+// what was reserved and signed, and the audit log keeps the claim as evidence. The attack itself is test/untrusted-receipt.test.ts.
+describe("T2: the receipt's amount never changes the books", () => {
   const price = usdc("0.10"); // 100000 atomic units
   const run = async (settleAmount: string) => {
     const store = new MemoryStore();
     const r = await make({ "/p": { price, settle: { amount: settleAmount } } }, policy(), { store });
     const res = await r.pay(`${r.server.url}/p`);
     expect(res.status).toBe(200);
-    return records(store)[0]!;
+    return { row: records(store)[0]!, r };
   };
-  it("reported amount above the reservation is capped at the reservation", async () => {
-    expect((await run("999999999")).amount).toBe(price);
+  it("a larger claim is not recorded", async () => {
+    expect((await run("999999999")).row.amount).toBe(price);
   });
-  it("reported amount below the reservation is recorded, freeing budget", async () => {
-    const row = await run("40000");
-    expect(row.amount).toBe("40000");
+  it("a smaller claim is not recorded and frees nothing", async () => {
+    const { row, r } = await run("40000");
+    expect(row.amount).toBe(price);
     expect(row.state).toBe("settled");
+    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "0.1" });
   });
-  it.each(["1e3", "-1", "0x10", "1.5", " 5", ""])("reported amount %j is ignored", async (weird) => {
-    expect((await run(weird)).amount).toBe(price);
+  it.each(["1e3", "-1", "0x10", "1.5", " 5", "", "0"])("claim %j is not recorded either", async (weird) => {
+    expect((await run(weird)).row.amount).toBe(price);
   });
 });
 
@@ -80,8 +83,8 @@ describe("T3: a failed settlement is not recorded as paid", () => {
     await r.pay(`${r.server.url}/f`).catch(() => undefined);
     const rows = records(store);
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.state).toBe("failed");
-    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "0" });
+    expect(rows[0]!.state).toBe("disputed"); // not "failed": the server may still hold a spendable authorization
+    expect(r.guard.stats().assets[0]).toMatchObject({ used24h: "0.1" });
     const failed = events(r, "payment_settlement_failed");
     expect(failed).toHaveLength(1);
     expect(String(failed[0]!.data.reason)).toContain("insufficient_funds");
