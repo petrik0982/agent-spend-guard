@@ -53,7 +53,8 @@ export class SpendGuard {
   private store: SpendStore;
   private now: () => number;
   private als = new AsyncLocalStorage<FetchContext>();
-  private pending = new Map<string, string[]>();
+  /** Reservations whose outcome has not arrived yet, per payment key. `expiresAt` is when the record stops counting. */
+  private pending = new Map<string, Array<{ id: string; expiresAt: number }>>();
   private signedIds = new Set<string>();
 
   constructor(private opts: GuardOptions) {
@@ -346,7 +347,8 @@ export class SpendGuard {
       return { abort: true, reason: `Payment blocked by spend guard [${reserved.code}]: ${reserved.message}` };
     }
     const k = this.key(url, r);
-    this.pending.set(k, [...(this.pending.get(k) ?? []), id]);
+    this.sweepPending(now);
+    this.pending.set(k, [...(this.pending.get(k) ?? []), { id, expiresAt: now + r.maxTimeoutSeconds * 1000 + EXPIRY_GRACE_MS }]);
     // Write-ahead rule: no signature without a record that it was about to be made. If the record cannot be
     // written, give the reservation back (nothing is signed yet) and refuse.
     if (!this.tryAudit("payment_reserved", { id, ...view })) {
@@ -393,7 +395,7 @@ export class SpendGuard {
 
   private afterSigned(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
     // identical payments can be in flight at once: mark the first reserved id that is not signed yet
-    const id = this.pending.get(this.key(url, r))?.find((x) => !this.signedIds.has(x));
+    const id = this.pending.get(this.key(url, r))?.find((x) => !this.signedIds.has(x.id))?.id;
     if (!id) return;
     this.signedIds.add(id);
     this.store.atomically((tx) => tx.update(id, { state: "signed" }));
@@ -430,10 +432,27 @@ export class SpendGuard {
     }
   }
 
+  /**
+   * Forget reservations that have run out. A payment that was signed but whose response never came back (dropped
+   * connection, crashed caller) used to stay here for good: it grew without bound, and worse, it sat at the head of the
+   * queue, so the NEXT payment to the same place was matched to the dead one and settled the wrong record.
+   * Once a record has expired it no longer counts anywhere, so nothing is lost by forgetting it here.
+   */
+  private sweepPending(now: number): void {
+    for (const [k, q] of this.pending) {
+      const live = q.filter((e) => e.expiresAt > now);
+      if (live.length === q.length) continue;
+      for (const e of q) if (e.expiresAt <= now) this.signedIds.delete(e.id);
+      if (live.length === 0) this.pending.delete(k);
+      else this.pending.set(k, live);
+    }
+  }
+
   private take(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
+    this.sweepPending(this.now());
     const k = this.key(url, r);
     const q = this.pending.get(k);
-    const id = q?.shift();
+    const id = q?.shift()?.id;
     if (id) this.signedIds.delete(id);
     if (q && q.length === 0) this.pending.delete(k);
     return id;

@@ -36,7 +36,13 @@ someone else's unrelated project.
 
 - **P14:** ESLint (type-aware: floating promises, misused promises, `any`, exhaustive switches) and Prettier run in CI; the tooling lives in `tools/` with its own lockfile so it never enters the signer image. Stricter `tsconfig` (`exactOptionalPropertyTypes`, `noUnusedLocals/Parameters`, `noImplicitReturns`, `noImplicitOverride`, `isolatedModules`). The whole code base was reformatted once (no behaviour change; 299 tests unchanged). The signer's HTTP handler can no longer turn a failure while answering into an unhandled rejection.
 
+### Added (budgets and memory)
+
+- **P13:** `globalDailyBudgetUsd` (one rolling 24 h ceiling over all assets marked `usdPegged`, new code `OVER_GLOBAL_BUDGET`). The signer's failed-login table has a ceiling (`maxTrackedAddresses`, default 10000). The guard forgets reservations that have expired.
+
 ### Fixed
+
+- A payment that was signed but never answered used to stay in the guard's queue and was matched to the NEXT identical payment, which then settled the wrong record. Found while bounding the queue (P13).
 
 - **P9 (part 1):** an audit log that cannot be written no longer produces undefined behaviour. The signer writes `sign_authorized` before it signs (new event; `signed` is now the confirmation). Before a signature: refuse with `AUDIT_UNAVAILABLE`. After one: keep the result, keep counting it, halt, call `onAuditFailure`. `AuditLog.append` throws `AuditWriteError` and refuses to append after a torn last line. BREAKING for log consumers: new event `sign_authorized`, and a guard or signer may now halt itself.
 
