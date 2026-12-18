@@ -34,6 +34,11 @@ export interface AssetRule {
   totalBudget?: string;
   /** Payments above this amount need human approval. Omit to never ask. */
   approvalAbove?: string;
+  /**
+   * Say that one whole unit of this token is worth one US dollar (a stablecoin you trust to hold its peg). Needed for
+   * `globalDailyBudgetUsd`; the guard cannot know prices, so it takes your word, and a de-pegged token breaks the sum.
+   */
+  usdPegged?: boolean;
 }
 
 export interface GuardPolicy {
@@ -60,6 +65,12 @@ export interface GuardPolicy {
   duplicateWindowSeconds?: number;
   /** Ask a human the first time a recipient is paid. Default false. */
   approveNewPayees?: boolean;
+  /**
+   * One rolling 24h ceiling across ALL assets, in USD with 6 decimals (usdc("20") = 20 dollars). Each asset has its own
+   * `dailyBudget`; without this ceiling an agent could spend every one of them in the same day. Every asset must then
+   * be marked `usdPegged: true`. Amounts are rounded up when converted, so the sum can only err on the strict side.
+   */
+  globalDailyBudgetUsd?: string;
 }
 
 export type DenyCode =
@@ -78,6 +89,7 @@ export type DenyCode =
   | "OVER_PER_PAYMENT"
   | "OVER_DAILY_BUDGET"
   | "OVER_TOTAL_BUDGET"
+  | "OVER_GLOBAL_BUDGET"
   | "RATE_LIMIT"
   | "DUPLICATE"
   | "NEEDS_APPROVAL_NO_APPROVER"

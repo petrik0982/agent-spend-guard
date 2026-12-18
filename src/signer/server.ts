@@ -11,7 +11,51 @@ export interface SignerServerOptions {
   maxBodyBytes?: number;
   /** Failed authentications per client address per minute before it is locked out for a minute. Default 10. */
   maxAuthFailuresPerMinute?: number;
+  /** How many client addresses the failure counter remembers at most. Default 10000. */
+  maxTrackedAddresses?: number;
   now?: () => number;
+}
+
+const MAX_TRACKED_ADDRESSES = 10_000;
+
+/**
+ * Counts failed authentications per client address, in bounded memory. Only bad tokens are recorded, so a valid token is
+ * never locked out. When the table is full, expired entries go first and then the oldest: an attacker with many source
+ * addresses (IPv6) cannot grow it without limit. Forgetting an entry only forgets a lockout, which is hygiene against
+ * guessing, not the security boundary (the 256-bit tokens are).
+ */
+export class AuthFailureTracker {
+  private readonly entries = new Map<string, { n: number; since: number }>();
+  constructor(private readonly opts: { maxFailures: number; maxAddresses: number; now: () => number; windowMs?: number }) {}
+  private get windowMs(): number {
+    return this.opts.windowMs ?? 60_000;
+  }
+  get size(): number {
+    return this.entries.size;
+  }
+  fail(ip: string): void {
+    const t = this.opts.now();
+    const f = this.entries.get(ip);
+    if (f && t - f.since <= this.windowMs) {
+      f.n++;
+      return;
+    }
+    if (this.entries.size >= this.opts.maxAddresses) {
+      for (const [k, v] of this.entries) if (t - v.since > this.windowMs) this.entries.delete(k);
+      while (this.entries.size >= this.opts.maxAddresses) this.entries.delete(this.entries.keys().next().value as string);
+    }
+    this.entries.delete(ip); // re-insert at the end, so "oldest" means "least recently started"
+    this.entries.set(ip, { n: 1, since: t });
+  }
+  locked(ip: string): boolean {
+    const f = this.entries.get(ip);
+    if (!f) return false;
+    if (this.opts.now() - f.since > this.windowMs) {
+      this.entries.delete(ip);
+      return false;
+    }
+    return f.n >= this.opts.maxFailures;
+  }
 }
 
 class BodyTooLarge extends Error {}
@@ -55,23 +99,9 @@ export function createSignerServer(
   const maxBody = opts.maxBodyBytes ?? 16 * 1024;
   const maxFails = opts.maxAuthFailuresPerMinute ?? 10;
   const now = opts.now ?? Date.now;
-  const fails = new Map<string, { n: number; since: number }>();
-
-  const failedAuth = (ip: string) => {
-    const t = now();
-    const f = fails.get(ip);
-    if (!f || t - f.since > 60_000) fails.set(ip, { n: 1, since: t });
-    else f.n++;
-  };
-  const locked = (ip: string) => {
-    const f = fails.get(ip);
-    if (!f) return false;
-    if (now() - f.since > 60_000) {
-      fails.delete(ip);
-      return false;
-    }
-    return f.n >= maxFails;
-  };
+  const tracker = new AuthFailureTracker({ maxFailures: maxFails, maxAddresses: opts.maxTrackedAddresses ?? MAX_TRACKED_ADDRESSES, now });
+  const failedAuth = (ip: string) => tracker.fail(ip);
+  const locked = (ip: string) => tracker.locked(ip);
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const ip = req.socket.remoteAddress ?? "unknown";

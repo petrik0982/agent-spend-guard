@@ -181,10 +181,11 @@ All of these are covered by tests (`npm test`; the suite includes dedicated regr
 
 | Field | Meaning | Default |
 |---|---|---|
-| `assets[]` | allow-list: `network`, `asset`, `symbol`, `decimals`, `maxPerPayment`, `dailyBudget`, optional `totalBudget`, `approvalAbove` (atomic units; use `usdc("0.25")`) | required |
+| `assets[]` | allow-list: `network`, `asset`, `symbol`, `decimals`, `maxPerPayment`, `dailyBudget`, optional `totalBudget`, `approvalAbove`, `usdPegged` (atomic units; use `usdc("0.25")`) | required |
 | `schemes` | allowed x402 schemes | `["exact"]` |
 | `allowedHosts` / `blockedHosts` | exact host or `*.example.com` (subdomains only). A trailing dot (`evil.com.`) and letter case do not matter. `evil.com` alone does **not** cover `sub.evil.com`: list `["evil.com", "*.evil.com"]` for both. | none |
 | `allowedPayTo` / `blockedPayTo` | recipient addresses | none |
+| `globalDailyBudgetUsd` | one 24 h ceiling over **all** assets, in millionths of a dollar (`usdc("20")`); every asset must then say `usdPegged: true`. Rounded up when converted | none |
 | `approveNewPayees` | ask a human on the first payment to each recipient (SpendGuard only; the signer rejects it) | `false` |
 | `requireHttps`, `allowInsecureLocalhost` | plain http only for localhost, and only if enabled | `true`, `false` |
 | `requireResourceHostMatch` | deny if the 402 names a different host than the one requested | `true` |

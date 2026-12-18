@@ -3,7 +3,10 @@ import type { AssetRule, Decision, GuardPolicy, PaymentInput, SpendRecord } from
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export interface ResolvedPolicy extends Required<Omit<GuardPolicy, "allowedHosts" | "blockedHosts" | "allowedPayTo" | "blockedPayTo">> {
+export interface ResolvedPolicy extends Required<
+  Omit<GuardPolicy, "allowedHosts" | "blockedHosts" | "allowedPayTo" | "blockedPayTo" | "globalDailyBudgetUsd">
+> {
+  globalDailyBudgetUsd?: string;
   allowedHosts?: string[];
   blockedHosts?: string[];
   allowedPayTo?: string[];
@@ -45,6 +48,7 @@ const POLICY_KEYS = [
   "maxPaymentsPerMinute",
   "duplicateWindowSeconds",
   "approveNewPayees",
+  "globalDailyBudgetUsd",
 ] as const satisfies readonly (keyof GuardPolicy)[];
 const ASSET_KEYS = [
   "network",
@@ -55,6 +59,7 @@ const ASSET_KEYS = [
   "dailyBudget",
   "totalBudget",
   "approvalAbove",
+  "usdPegged",
 ] as const satisfies readonly (keyof AssetRule)[];
 const _policyKeysComplete: Exclude<keyof GuardPolicy, (typeof POLICY_KEYS)[number]> extends never ? true : never = true;
 const _assetKeysComplete: Exclude<keyof AssetRule, (typeof ASSET_KEYS)[number]> extends never ? true : never = true;
@@ -106,6 +111,18 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
         throw new Error(`policy asset ${a.symbol}: ${k} must be an atomic-unit integer string`);
     }
     if (!Number.isInteger(a.decimals) || a.decimals < 0 || a.decimals > 36) throw new Error(`policy asset ${a.symbol}: bad decimals`);
+    if (a.usdPegged !== undefined && typeof a.usdPegged !== "boolean")
+      throw new Error(`policy asset ${a.symbol}: usdPegged must be true or false`);
+  }
+  if (p.globalDailyBudgetUsd !== undefined) {
+    if (parseAtomic(p.globalDailyBudgetUsd) === null)
+      throw new Error('policy.globalDailyBudgetUsd must be an integer string in millionths of a dollar (usdc("20") for 20 dollars)');
+    const unpegged = p.assets.filter((a) => a.usdPegged !== true).map((a) => a.symbol);
+    if (unpegged.length > 0) {
+      throw new Error(
+        `policy.globalDailyBudgetUsd needs every asset to be marked usdPegged: true (not marked: ${unpegged.join(", ")}). A price the guard cannot know cannot be added up.`,
+      );
+    }
   }
   const num = (v: number | undefined, d: number, name: string, min = 0) => {
     const x = v ?? d;
@@ -133,6 +150,7 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
   if (bh) out.blockedHosts = bh;
   if (ap) out.allowedPayTo = ap;
   if (bp) out.blockedPayTo = bp;
+  if (p.globalDailyBudgetUsd !== undefined) out.globalDailyBudgetUsd = p.globalDailyBudgetUsd;
   Object.freeze(out);
   return out;
 }
@@ -250,6 +268,22 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
       `would exceed daily budget of ${formatAtomic(dailyBudget, rule.decimals)} ${rule.symbol} (spent or reserved: ${formatAtomic(daily, rule.decimals)})`,
     );
   }
+  if (policy.globalDailyBudgetUsd !== undefined) {
+    // One ceiling over every asset. Records of an asset that is no longer in the policy cannot be priced and are left out.
+    const spentUsd = hist.records
+      .filter((r) => r.createdAt > now - DAY_MS && recordCounts(r, now))
+      .reduce((s, r) => {
+        const rr = findAssetRule(policy, r.network, r.asset);
+        return rr ? s + toUsdMicro(amt(r), rr.decimals) : s;
+      }, 0n);
+    const budgetUsd = parseAtomic(policy.globalDailyBudgetUsd) as bigint;
+    if (spentUsd + toUsdMicro(amount, rule.decimals) > budgetUsd) {
+      return deny(
+        "OVER_GLOBAL_BUDGET",
+        `would exceed the combined daily budget of ${formatAtomic(budgetUsd, 6)} USD across all assets (spent or reserved: ${formatAtomic(spentUsd, 6)})`,
+      );
+    }
+  }
   if (rule.totalBudget !== undefined) {
     const total = sameAsset.reduce((s, r) => s + amt(r), 0n);
     if (total + amount > (parseAtomic(rule.totalBudget) as bigint)) {
@@ -289,6 +323,13 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
     if (!known) return { action: "approve", reason: "first payment to this recipient" };
   }
   return { action: "allow" };
+}
+
+/** Token units to millionths of a dollar, rounded UP: the sum may be too strict by a hair, never too generous. */
+export function toUsdMicro(amount: bigint, decimals: number): bigint {
+  if (decimals <= 6) return amount * 10n ** BigInt(6 - decimals);
+  const d = 10n ** BigInt(decimals - 6);
+  return (amount + d - 1n) / d;
 }
 
 function deny(code: Extract<Decision, { action: "deny" }>["code"], message: string): Decision {

@@ -19,6 +19,7 @@ the agent sees; the signer returns it in the JSON body and writes `sign_denied`.
 | `RESOURCE_HOST_MISMATCH` | the 402 names a different host than the one requested | a spoofing attempt or a misconfigured server |
 | `PAYEE_NOT_ALLOWED` / `PAYEE_BLOCKED` | recipient is not on the allow-list / is blocked | a changed recipient is worth a human look |
 | `OVER_PER_PAYMENT` | one payment exceeds `maxPerPayment` | the price rose or the agent was steered |
+| `OVER_GLOBAL_BUDGET` | the combined 24 h spend over all assets (`globalDailyBudgetUsd`, assets marked `usdPegged`) would be exceeded | raise it only after reading the audit log |
 | `OVER_DAILY_BUDGET` / `OVER_TOTAL_BUDGET` | would exceed the rolling 24 h or the lifetime budget (reserved and signed-but-unconfirmed amounts count) | raise the budget only after reading the audit log |
 | `RATE_LIMIT` | more than `maxPaymentsPerMinute` in 60 s | a loop or a burst |
 | `DUPLICATE` | identical payment inside `duplicateWindowSeconds` | a loop; slower loops are caught only by the rate and budget limits |

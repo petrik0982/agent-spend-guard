@@ -58,6 +58,8 @@ Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to
 | 26 | Host with the signer is compromised | container hardening only | none | the key is in an env file. Out of scope; **OPEN** for mainnet |
 | 27 | Slow request flood against the signer | body limit 16 KiB, header timeout | `signer.test.ts` | no global rate limit or connection cap. **OPEN** |
 | 28 | A leaked monitoring or watchdog credential is used to restart or read the signer | separate `halt` and `stats` tokens that can neither sign nor resume | `signer-roles.test.ts` (9 mutants killed) | the `admin` token still does everything on the admin routes; tokens never expire; behind a proxy the logged address is the proxy |
+| 29 | Many source addresses or a dead connection make the signer or guard hold memory forever | failed-login table with a ceiling (expired first, then oldest); the guard forgets reservations once they expire | `maps-and-global-budget.test.ts` (10 mutants killed) | forgetting a login lockout only weakens a convenience; the in-flight record count is bounded by the rate limit, not by a hard cap |
+| 30 | An agent drains several assets in one day, each within its own budget | `globalDailyBudgetUsd` across assets marked `usdPegged` | same file, including an end-to-end run | the guard cannot know prices: a de-pegged token breaks the sum; records of an asset removed from the policy are not counted; per-asset budgets in non-USD tokens are not summed |
 
 ## What this model does not cover
 
