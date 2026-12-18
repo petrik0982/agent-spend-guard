@@ -20,6 +20,10 @@ someone else's unrelated project.
 
 - **P9 (part 2):** optional HMAC-SHA-256 audit chain (`auditKey` for `SpendGuard` and `SignerService`, `auditKeyEnv` in `signer.config.json`, minimum 32 bytes, never written to the log). `AuditLog.verifyFile(path, { key, head })`, `audit.head`, tail-truncation check against a remembered head. The signer CLI warns when no key is configured. A keyed log cannot be opened without its key, and a plain log cannot be opened with one: start a new file when switching.
 
+### Changed (entry points, BREAKING)
+
+- **PR-5 (as entry points, not as three packages):** the package root is now the agent side only (`SpendGuard`, policy, audit log, stores, `createRemoteSigner`). Everything that holds or uses a signing key (`SignerService`, `createSignerServer`, `sha256Hex`, `tokenMatches`, `parseTransferAuthorization`, `SignerDenied`, the key-source helpers and their types) moved to `@petrik0982/agent-spend-guard/signer`. `test/boundaries.test.ts` fails the build if the root ever reaches the signer files, `viem/accounts` or `node:sqlite`, or if the signer imports the guard. A split into separate npm workspaces was deliberately not done: it changes the Docker image and the lockfile and cannot be verified without Docker; the import-graph test enforces the same boundary.
+
 ### Added (signer transport and key handling)
 
 - **P7:** optional TLS for the signer (`tls.certFile/keyFile`, optional `clientCaFile` for mutual TLS; TLS 1.2 or newer) and `createRemoteSigner({ tls: { ca, cert, key } })`. Off by default; a warning is printed when listening on a non-loopback address without it.

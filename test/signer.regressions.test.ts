@@ -8,7 +8,8 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { AuditLog, SignerService, parseTransferAuthorization, sha256Hex, usdc, tokenMatches } from "../src/index.js";
+import { AuditLog, usdc } from "../src/index.js";
+import { SignerService, parseTransferAuthorization, sha256Hex, tokenMatches } from "../src/signer/index.js";
 import { BASE_SEPOLIA, PAY_TO, USDC_BASE_SEPOLIA } from "../examples/mock-x402-server.js";
 
 const account = privateKeyToAccount(generatePrivateKey());

@@ -83,4 +83,5 @@ jobs:
           npm install --silent "$GITHUB_WORKSPACE"/petrik0982-agent-spend-guard-*.tgz viem @x402/core 2>&1 | tail -3
           node -e "import('@petrik0982/agent-spend-guard').then((m) => { if (typeof m.SpendGuard !== 'function') process.exit(1); console.log('root import ok'); })" 2> err.txt
           if grep -qi sqlite err.txt; then echo "root import printed a SQLite warning"; cat err.txt; exit 1; fi
+          node -e "import('@petrik0982/agent-spend-guard/signer').then((m) => { if (typeof m.SignerService !== 'function') process.exit(1); console.log('signer entry ok'); })"
           node -e "import('@petrik0982/agent-spend-guard/sqlite').then((m) => { if (typeof m.SqliteStore !== 'function') process.exit(1); console.log('sqlite entry ok'); })"

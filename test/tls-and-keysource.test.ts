@@ -23,17 +23,16 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { createRemoteSigner, usdc } from "../src/index.js";
 import {
   assertKeyMayServe,
-  createRemoteSigner,
   createSignerServer,
   isMainnetLike,
   sha256Hex,
   SignerService,
-  usdc,
   type SignerAccount,
   type SignerTlsOptions,
-} from "../src/index.js";
+} from "../src/signer/index.js";
 import { parseSignerConfig } from "../src/signer/config.js";
 import { BASE_SEPOLIA, USDC_BASE_SEPOLIA, PAY_TO } from "../examples/mock-x402-server.js";
 

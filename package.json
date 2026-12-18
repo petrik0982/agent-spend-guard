@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./signer": {
+      "types": "./dist/signer/index.d.ts",
+      "import": "./dist/signer/index.js"
+    },
     "./sqlite": {
       "types": "./dist/store-sqlite.d.ts",
       "import": "./dist/store-sqlite.js"

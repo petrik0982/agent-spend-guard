@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { parseSignerConfig } from "../src/signer/config.js";
-import { sha256Hex } from "../src/index.js";
+import { sha256Hex } from "../src/signer/index.js";
 
 const agents = { a: { tokenSha256: sha256Hex("t".repeat(30)), policy: { assets: [] } } };
 const base = { adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)), agents, dbPath: "/d/s.db", auditPath: "/d/a.jsonl" };

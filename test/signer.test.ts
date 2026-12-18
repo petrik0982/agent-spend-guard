@@ -7,16 +7,8 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { recoverTypedDataAddress } from "viem";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { SqliteStore } from "../src/store-sqlite.js";
-import {
-  AuditLog,
-  createRemoteSigner,
-  createSignerServer,
-  sha256Hex,
-  usdc,
-  SignerService,
-  type SignerAgent,
-  type SignerPolicy,
-} from "../src/index.js";
+import { AuditLog, createRemoteSigner, usdc } from "../src/index.js";
+import { createSignerServer, sha256Hex, SignerService, type SignerAgent, type SignerPolicy } from "../src/signer/index.js";
 import { BASE_SEPOLIA, USDC_BASE_SEPOLIA, PAY_TO, ATTACKER } from "../examples/mock-x402-server.js";
 
 const account = privateKeyToAccount(generatePrivateKey());
