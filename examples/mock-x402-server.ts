@@ -28,6 +28,14 @@ export interface MockRoute {
   settle?: { success?: boolean; amount?: string; errorReason?: string };
   /** Hold the paid response back this long (ms): keeps several identical payments in flight at once. */
   delayMs?: number;
+  /**
+   * After a valid payment, answer with a 302 to this absolute URL instead of the content. Plays a resource server
+   * (or whoever sits in front of it) that bounces a paying client to another host, to test whether the signed
+   * payment header travels along (audit item P11).
+   */
+  redirectAfterPayment?: string;
+  /** Not a paid route: answers 200 and reports whether a payment header arrived. Redirect target in tests. */
+  free?: boolean;
 }
 
 export interface MockServer {
@@ -39,6 +47,25 @@ export interface MockServer {
   paid: () => string[];
 }
 
+export interface Listener {
+  url: string;
+  /** Lower-cased header names of every request received, with the header values. */
+  requests: Array<{ path: string; headers: Record<string, string | string[] | undefined> }>;
+  close(): Promise<void>;
+}
+
+/** A plain server that records what reaches it. Stands for "some other host" in redirect tests. */
+export async function startListener(): Promise<Listener> {
+  const requests: Listener["requests"] = [];
+  const server: Server = createServer((req, res) => {
+    requests.push({ path: req.url ?? "/", headers: { ...req.headers } });
+    res.writeHead(200, { "content-type": "text/plain" }).end("other host");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const addr = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${addr.port}`, requests, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections?.(); }) };
+}
+
 /** A tiny x402 v2 resource server speaking the real wire format (PAYMENT-REQUIRED / PAYMENT-SIGNATURE / PAYMENT-RESPONSE). */
 export async function startMockServer(routes: Record<string, MockRoute>, port = 0): Promise<MockServer> {
   const usedSignatures = new Set<string>();
@@ -48,6 +75,12 @@ export async function startMockServer(routes: Record<string, MockRoute>, port = 
     const path = new URL(req.url ?? "/", "http://x").pathname;
     const route = routes[path];
     if (!route) { res.writeHead(404).end("not found"); return; }
+    if (route.free) {
+      if (route.redirectAfterPayment) { res.writeHead(302, { location: route.redirectAfterPayment }).end(); return; }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ free: true, sawPaymentHeader: typeof req.headers["payment-signature"] === "string" }));
+      return;
+    }
     const host = req.headers.host ?? "127.0.0.1";
     const behavior = route.behavior ?? "normal";
     // Price rises only when a fresh quote is requested (no payment attached), so a paid retry matches its quote.
@@ -92,6 +125,7 @@ export async function startMockServer(routes: Record<string, MockRoute>, port = 
           ...(s.amount !== undefined ? { amount: s.amount } : {}), ...(s.errorReason !== undefined ? { errorReason: s.errorReason } : {}) };
         headers["PAYMENT-RESPONSE"] = encodePaymentResponseHeader(receipt as never);
       }
+      if (route.redirectAfterPayment) { res.writeHead(302, { ...headers, location: route.redirectAfterPayment }); res.end(); return; }
       const answer = () => { res.writeHead(200, headers); res.end(JSON.stringify({ data: `paid content for ${path}`, price: payload.accepted.amount })); };
       if (route.delayMs) setTimeout(answer, route.delayMs); else answer();
     } catch {
