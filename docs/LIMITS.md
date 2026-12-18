@@ -45,8 +45,9 @@ What this project does **not** protect against. If one of these matters to you, 
   last line is never appended to: the next write fails with `AuditWriteError` until the file is repaired. Not tested:
   a disk that fills mid-line on the real file system, and a log on a network drive.
 - **Token rotation and roles.** One static token per agent, one admin token that can both halt and resume.
-- **Defaults are permissive for hosts and recipients.** With no `allowedHosts` and no `allowedPayTo`, the guard allows any
-  (the signer, by contrast, refuses to start without a payee list). A strict mode is planned.
+- **Allow-lists are required, but their content is yours.** `SpendGuard` refuses to start with an empty `allowedHosts` or
+  `allowedPayTo` unless `allowAnyHost` / `allowAnyPayee` is passed (audited, with a warning). A list that is too wide
+  (`*.com`) is accepted; the guard cannot judge it. Wildcards match subdomains only, never the bare domain.
 - **Redirects of the paid request (audit item P11, confirmed and fixed):** plain `fetch` forwards the payment header to a
   different origin on a redirect. `guard.fetch()` now follows redirects of the paid retry by hand, only to the origin
   that was asked and the origin the 402 came from (at most 5 hops); anything else is returned as the 3xx response and

@@ -65,6 +65,7 @@ const guard = new SpendGuard({
     assets: [{ network: NETWORK, asset: USDC, symbol: "USDC", decimals: 6, maxPerPayment: usdc("1"), dailyBudget: usdc("1"), approvalAbove: usdc("0.10") }],
     allowInsecureLocalhost: true,
     allowedHosts: ["127.0.0.1"],
+    allowedPayTo: [receiver],
     duplicateWindowSeconds: 3,
   },
   auditPath,

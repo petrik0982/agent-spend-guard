@@ -20,6 +20,10 @@ someone else's unrelated project.
 
 - **P9 (part 2):** optional HMAC-SHA-256 audit chain (`auditKey` for `SpendGuard` and `SignerService`, `auditKeyEnv` in `signer.config.json`, minimum 32 bytes, never written to the log). `AuditLog.verifyFile(path, { key, head })`, `audit.head`, tail-truncation check against a remembered head. The signer CLI warns when no key is configured. A keyed log cannot be opened without its key, and a plain log cannot be opened with one: start a new file when switching.
 
+### Changed (BREAKING)
+
+- **P6:** `SpendGuard` refuses to start without a non-empty `policy.allowedHosts` and `policy.allowedPayTo`, unless `allowAnyHost: true` / `allowAnyPayee: true` is passed. The choice is written to the audit log (`guard_started.anyHost/anyPayee`) and warned on the console. Code that relied on the old permissive default must add one of the two. Attack scenarios and demos opt out explicitly; the attack table is unchanged.
+
 ### Fixed
 
 - **P9 (part 1):** an audit log that cannot be written no longer produces undefined behaviour. The signer writes `sign_authorized` before it signs (new event; `signed` is now the confirmation). Before a signature: refuse with `AUDIT_UNAVAILABLE`. After one: keep the result, keep counting it, halt, call `onAuditFailure`. `AuditLog.append` throws `AuditWriteError` and refuses to append after a torn last line. BREAKING for log consumers: new event `sign_authorized`, and a guard or signer may now halt itself.

@@ -28,7 +28,9 @@ export async function rig(routes: Record<string, MockRoute>, pol: GuardPolicy, e
   const client = new x402Client().register(BASE_SEPOLIA, scheme);
   // Isolate the guard from the SDK's own per-payment cap (covered by a dedicated compatibility test).
   client.setSpendControls(false);
-  const guard = new SpendGuard({ policy: pol, ...extra });
+  // Most tests are about amounts, rates and loops, not allow-lists: they opt out explicitly. test/strict-allowlists.test.ts
+  // covers the strict default.
+  const guard = new SpendGuard({ policy: pol, allowAnyHost: true, allowAnyPayee: true, ...extra });
   guard.attach(client);
   const pay = guard.fetch(fetch, (f) => wrapFetchWithPayment(f, client));
   const payWithoutContext = wrapFetchWithPayment(fetch, client);

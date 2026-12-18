@@ -65,7 +65,8 @@ const guard = new SpendGuard({
       dailyBudget: usdc("5"),
       approvalAbove: usdc("0.10"),
     }],
-    allowedHosts: ["api.weather.example", "*.data.example"],
+    allowedHosts: ["api.weather.example", "*.data.example"],   // required (or allowAnyHost: true)
+    allowedPayTo: ["0xYourSupplierAddress"],                    // required (or allowAnyPayee: true)
   },
   store: new SqliteStore("./data/spend.db"),
   auditPath: "./data/audit.jsonl",
@@ -80,7 +81,7 @@ const res = await pay("https://api.weather.example/forecast");
 
 Both steps matter. `attach` enforces the rules; `guard.fetch` tells the guard which host *actually* answered with the 402, so a hostile server cannot name a trusted host inside its response. If you configure host rules and forget `guard.fetch`, payments are denied (`REQUEST_CONTEXT_MISSING`), not allowed.
 
-Assets, networks, schemes and amounts are denied unless the policy lists them; so is an approval-gated payment with no approver, and a malformed amount. **Hosts and recipients are different: if you set no `allowedHosts` and no `allowedPayTo`, any host and any recipient is allowed** (a stricter default is planned, see the audit follow-up). Set both. A key the policy does not know ("allowedPayto") is an error, never silently ignored.
+Assets, networks, schemes and amounts are denied unless the policy lists them; so is an approval-gated payment with no approver, and a malformed amount. **Hosts and recipients now work the same way:** `SpendGuard` refuses to start without a non-empty `allowedHosts` and `allowedPayTo`, unless you pass `allowAnyHost: true` / `allowAnyPayee: true` (written to the audit log, with a console warning). Existing code that relied on the old permissive default needs one of the two. A key the policy does not know ("allowedPayto") is an error, never silently ignored.
 
 ## Verified on Base Sepolia
 
