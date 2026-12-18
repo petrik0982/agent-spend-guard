@@ -146,7 +146,7 @@ describe("reconcile", () => {
         authorizationState: () => {
           throw new Error("boom");
         },
-      } as unknown as ChainVerifier,
+      },
     ],
   ])("%s never releases", async (_n, v) => {
     const s = setup(v, 0);
@@ -254,7 +254,7 @@ describe("viemChainVerifier", () => {
     ["a bad payer", () => client(async () => false), q({ payer: "0xnope" })],
     ["a bad asset", () => client(async () => false), q({ asset: "usdc" })],
   ])("%s is unknown, never unused", async (_n, f, query) => {
-    expect(await viemChainVerifier(f as never).authorizationState(query)).toBe("unknown");
+    expect(await viemChainVerifier(f).authorizationState(query)).toBe("unknown");
   });
 
   it("does not call the client at all for malformed input", async () => {
