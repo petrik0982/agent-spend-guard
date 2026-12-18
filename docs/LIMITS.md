@@ -1,0 +1,43 @@
+# Limits
+
+What this project does **not** protect against. If one of these matters to you, do not rely on it yet.
+
+## Not verified
+
+- **No external security audit.** An independent review exists (the 2026-12-18 audit; its findings are tracked in the
+  pull requests and in `CHANGELOG.md`), but it was a review of the code, not a penetration test of a deployment.
+- **Test network only.** Run live against Base Sepolia with testnet USDC. Mainnet, Solana, the `upto` scheme and facilitators
+  other than the public testnet one are untested.
+- **Mock-based attack suite.** `npm run attacks` plays hostile behaviour against a server we wrote. It shows what the
+  guard does in those scenarios, not that no other attack exists.
+- **Coverage and mutation score** are published in `docs/COVERAGE.md` and `docs/MUTATION-LEDGER.md`; the mutation
+  score of the first measured module (75.9 %) is below the target.
+
+## By design
+
+- **A legitimate-looking spend cannot be told from an attack.** An allowed recipient, a fair price, spread out in time:
+  the guard only caps it with the budgets (row L1 of the attack table).
+- **Budgets are in token units, not dollars.** There is no price oracle; use stablecoins. Each asset has its own
+  budget, so three assets can spend three budgets.
+- **We cannot see the chain.** A signed authorization may be settled any time before it expires, so the signer counts every
+  signature as spent for 24 h and the guard counts an unconfirmed payment until validity plus 60 s has passed. This can
+  under-use the budget; it never over-uses it.
+- **We trust the facilitator's receipt for the amount, within a cap:** the books never record more than was reserved,
+  but a facilitator that lies about *whether* a payment settled is not detected.
+
+## Not built yet
+
+- **TLS and client certificates for the signer.** It speaks plain HTTP; bind it to a private network or put a TLS proxy in front.
+- **Key protection.** The signer reads its key from an environment variable or a file; there is no KMS/HSM support.
+  The container is hardened, but a key on disk is a key on disk. Do not use a mainnet key.
+- **Audit log integrity.** The hash chain is unkeyed SHA-256: it detects edits and deleted lines, not a rewrite of
+  the whole file, and not a truncated tail. Ship entries off the machine (`onAuditEvent`) if you need that.
+  Concurrent writers to one file are re-synchronised but can still race; use one file per process.
+- **Token rotation and roles.** One static token per agent, one admin token that can both halt and resume.
+- **Defaults are permissive for hosts and recipients.** With no `allowedHosts` and no `allowedPayTo`, the guard allows any
+  (the signer, by contrast, refuses to start without a payee list). A strict mode is planned.
+- **Unverified hypothesis (audit item P11):** whether a redirect *after* payment could carry the signed payment header to
+  another host has not been tested.
+- **SQLite store:** synchronous (a busy database blocks the event loop for up to 5 s), no schema versioning, records are
+  never pruned, and it relies on `node:sqlite`, which Node still marks experimental.
+- **No metrics endpoint**, no request ids in the signer's audit entries, no dry-run (shadow) mode.
