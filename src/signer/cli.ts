@@ -48,7 +48,7 @@ if (cmd === "keygen") {
   const key = (process.env.SIGNER_PRIVATE_KEY ?? (cfg.keyFile ? readFileSync(cfg.keyFile, "utf8") : "")).trim();
   if (!/^0x[0-9a-fA-F]{64}$/.test(key)) { console.error("no valid private key: set SIGNER_PRIVATE_KEY or keyFile"); process.exit(1); }
   const account = privateKeyToAccount(key as `0x${string}`);
-  const opts: ConstructorParameters<typeof SignerService>[0] = { account, agents: cfg.agents, adminTokenSha256: cfg.adminTokenSha256 };
+  const opts: ConstructorParameters<typeof SignerService>[0] = { account, agents: cfg.agents, adminTokenSha256: cfg.adminTokenSha256, ...(cfg.haltTokenSha256 ? { haltTokenSha256: cfg.haltTokenSha256 } : {}), ...(cfg.statsTokenSha256 ? { statsTokenSha256: cfg.statsTokenSha256 } : {}) };
   if (cfg.dbPath) { mkdirSync(dirname(cfg.dbPath), { recursive: true }); opts.store = new SqliteStore(cfg.dbPath); }
   if (cfg.auditPath) { mkdirSync(dirname(cfg.auditPath), { recursive: true }); opts.auditPath = cfg.auditPath; }
   if (cfg.auditKeyEnv) {

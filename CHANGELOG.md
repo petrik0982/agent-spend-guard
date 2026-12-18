@@ -28,6 +28,10 @@ someone else's unrelated project.
 
 - **P10:** the SQLite file records its schema version (`PRAGMA user_version = 1`). Files made by earlier builds are upgraded in place (rows and flags kept); files from a newer version are refused and left untouched. Many processes opening one old file together migrate it once. `SqliteStore.prune(olderThanMs)` removes expired history (never automatic). Statements are prepared once instead of per call.
 
+### Added (signer access)
+
+- **P12:** token lists for rotation without downtime (agents and admin, up to 4 hashes each); narrow `haltTokenSha256` (can only stop signing) and `statsTokenSha256` (read-only) roles; start-up refuses a token hash shared by two owners; `x-request-id` on every response and request id plus caller address in the audit entries a request causes, with the role on `halted`/`resumed`. Existing configs keep working unchanged. `halted`/`resumed` entries now carry extra fields.
+
 ### Fixed
 
 - **P9 (part 1):** an audit log that cannot be written no longer produces undefined behaviour. The signer writes `sign_authorized` before it signs (new event; `signed` is now the confirmation). Before a signature: refuse with `AUDIT_UNAVAILABLE`. After one: keep the result, keep counting it, halt, call `onAuditFailure`. `AuditLog.append` throws `AuditWriteError` and refuses to append after a torn last line. BREAKING for log consumers: new event `sign_authorized`, and a guard or signer may now halt itself.

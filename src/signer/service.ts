@@ -23,9 +23,18 @@ export function tokenMatches(token: string, expectedSha256: string): boolean {
  */
 export type SignerPolicy = Omit<GuardPolicy, "allowedHosts" | "blockedHosts" | "requireHttps" | "allowInsecureLocalhost" | "requireResourceHostMatch">;
 
+/** Who is asking, for the audit log. Both parts are optional (library use has neither). */
+export interface RequestContext { requestId?: string; ip?: string }
+
+/** What a bearer token may do on the admin routes. `admin` can do everything; `halt` can only stop signing; `stats` can only read. */
+export type AdminRole = "admin" | "halt" | "stats";
+
 export interface SignerAgent {
-  /** sha256 hex of the agent's bearer token (see `signer token`). The token itself is never stored. */
-  tokenSha256: string;
+  /**
+   * sha256 hex of the agent's bearer token (see `signer token`). The token itself is never stored.
+   * Give a list of up to 4 to rotate without downtime: add the new hash, move the agent to the new token, remove the old hash.
+   */
+  tokenSha256: string | string[];
   policy: SignerPolicy;
   /**
    * By default a signer refuses an agent whose policy has no `allowedPayTo` list: the signer is the last line of
@@ -40,7 +49,12 @@ const AGENT_KEYS = ["tokenSha256", "policy", "allowAnyPayee"] as const satisfies
 export interface SignerOptions {
   account: PrivateKeyAccount;
   agents: Record<string, SignerAgent>;
-  adminTokenSha256: string;
+  /** Can halt, resume and read stats. A list of up to 4 hashes allows rotation. */
+  adminTokenSha256: string | string[];
+  /** Can only halt (POST /v1/halt): safe to hand to a watchdog or a monitoring system, which can stop signing but never restart it. */
+  haltTokenSha256?: string | string[];
+  /** Can only read /v1/stats. */
+  statsTokenSha256?: string | string[];
   store?: SpendStore;
   auditPath?: string;
   onAuditEvent?: AuditOptions["onEvent"];
@@ -63,19 +77,44 @@ export interface SignerOptions {
  * seem to have failed (an agent could lie about that). Payments that failed upstream therefore use budget until the
  * window rolls over.
  */
+const MAX_TOKENS_PER_ROLE = 4;
+function hashList(v: string | string[] | undefined, what: string): string[] {
+  const list = v === undefined ? [] : Array.isArray(v) ? v : [v];
+  if (list.length > MAX_TOKENS_PER_ROLE) throw new Error(`${what}: at most ${MAX_TOKENS_PER_ROLE} token hashes (rotation needs two); remove the old ones`);
+  for (const h of list) if (typeof h !== "string" || !/^[0-9a-f]{64}$/.test(h)) throw new Error(`${what} must be a sha256 hex digest (or a list of them)`);
+  return list;
+}
+
 export class SignerService {
   readonly audit: AuditLog;
   private store: SpendStore;
   private now: () => number;
   private policies = new Map<string, ResolvedPolicy>();
+  private agentTokens = new Map<string, string[]>();
+  private roleTokens: Record<AdminRole, string[]>;
 
   constructor(private opts: SignerOptions) {
     this.store = opts.store ?? new MemoryStore();
     this.now = opts.now ?? Date.now;
-    if (!/^[0-9a-f]{64}$/.test(opts.adminTokenSha256)) throw new Error("adminTokenSha256 must be a sha256 hex digest");
+    this.roleTokens = {
+      admin: hashList(opts.adminTokenSha256, "adminTokenSha256"),
+      halt: hashList(opts.haltTokenSha256, "haltTokenSha256"),
+      stats: hashList(opts.statsTokenSha256, "statsTokenSha256"),
+    };
+    if (this.roleTokens.admin.length === 0) throw new Error("adminTokenSha256 must be a sha256 hex digest");
+    const owners = new Map<string, string>(); // one hash, one owner: a token that opens two doors is a mistake
+    const claim = (h: string, owner: string) => {
+      const prev = owners.get(h);
+      if (prev) throw new Error(`the same token hash is used by ${prev} and ${owner}; every token must belong to exactly one role or agent`);
+      owners.set(h, owner);
+    };
+    for (const role of ["admin", "halt", "stats"] as const) for (const h of this.roleTokens[role]) claim(h, `the ${role} role`);
     for (const [id, a] of Object.entries(opts.agents)) {
       if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(id)) throw new Error(`bad agent id ${JSON.stringify(id)}`);
-      if (!/^[0-9a-f]{64}$/.test(a.tokenSha256)) throw new Error(`agent ${id}: tokenSha256 must be a sha256 hex digest`);
+      const tokens = hashList(a.tokenSha256, `agent ${id}: tokenSha256`);
+      if (tokens.length === 0) throw new Error(`agent ${id}: tokenSha256 must be a sha256 hex digest`);
+      for (const h of tokens) claim(h, `agent ${id}`);
+      this.agentTokens.set(id, tokens);
       assertKnownKeys(a, AGENT_KEYS, `agent ${id}`);
       if (a.allowAnyPayee !== undefined && typeof a.allowAnyPayee !== "boolean") throw new Error(`agent ${id}: allowAnyPayee must be true or false`);
       const p = a.policy as Record<string, unknown>;
@@ -109,10 +148,16 @@ export class SignerService {
   /** Resolve a bearer token to an agent id, or undefined. Checks every agent so timing does not reveal which one matched. */
   authenticateAgent(token: string): string | undefined {
     let found: string | undefined;
-    for (const [id, a] of Object.entries(this.opts.agents)) if (tokenMatches(token, a.tokenSha256) && !found) found = id;
+    for (const [id, hashes] of this.agentTokens) for (const h of hashes) if (tokenMatches(token, h) && !found) found = id;
     return found;
   }
-  isAdmin(token: string): boolean { return tokenMatches(token, this.opts.adminTokenSha256); }
+  /** The admin role this token has, if any. Every hash is compared, so timing does not reveal which role matched. */
+  adminRole(token: string): AdminRole | undefined {
+    let found: AdminRole | undefined;
+    for (const role of ["admin", "halt", "stats"] as const) for (const h of this.roleTokens[role]) if (tokenMatches(token, h) && !found) found = role;
+    return found;
+  }
+  isAdmin(token: string): boolean { return this.adminRole(token) === "admin"; }
 
   haltedReason(): string | undefined {
     const f = this.store.getFlag("halted");
@@ -120,8 +165,8 @@ export class SignerService {
     if (this.opts.killSwitchFile && existsSync(this.opts.killSwitchFile)) return `kill switch file ${this.opts.killSwitchFile} exists`;
     return undefined;
   }
-  halt(reason = "manual") { this.store.setFlag("halted", reason); this.audit.append("halted", { reason }); }
-  resume() { this.store.setFlag("halted", undefined); this.audit.append("resumed"); }
+  halt(reason = "manual", ctx: RequestContext & { by?: AdminRole } = {}) { this.store.setFlag("halted", reason); this.audit.append("halted", { reason, ...ctx }); }
+  resume(ctx: RequestContext & { by?: AdminRole } = {}) { this.store.setFlag("halted", undefined); this.audit.append("resumed", { ...ctx }); }
 
   stats(agentId?: string) {
     const now = this.now();
@@ -145,19 +190,19 @@ export class SignerService {
   }
 
   /** Validate and sign one x402 "exact" authorization for `agentId`. Throws SignerDenied. */
-  async signTypedData(agentId: string, raw: unknown): Promise<`0x${string}`> {
+  async signTypedData(agentId: string, raw: unknown, ctx: RequestContext = {}): Promise<`0x${string}`> {
     try {
-      return await this.signInner(agentId, raw);
+      return await this.signInner(agentId, raw, ctx);
     } catch (e) {
       if (e instanceof SignerDenied) {
         // A refusal stays a refusal even if it cannot be written down.
-        try { this.audit.append("sign_denied", { agent: agentId, code: e.code, message: e.message.slice(0, 200) }); } catch { /* see above */ }
+        try { this.audit.append("sign_denied", { agent: agentId, code: e.code, message: e.message.slice(0, 200), ...ctx }); } catch { /* see above */ }
       }
       throw e;
     }
   }
 
-  private async signInner(agentId: string, raw: unknown): Promise<`0x${string}`> {
+  private async signInner(agentId: string, raw: unknown, ctx: RequestContext): Promise<`0x${string}`> {
     const pol = this.policies.get(agentId);
     if (!pol) throw new SignerDenied("UNKNOWN_AGENT", "unknown agent", 401);
     const halted = this.haltedReason();
@@ -195,7 +240,7 @@ export class SignerService {
     });
     if (outcome) throw new SignerDenied(outcome.code, outcome.message);
 
-    const detail = { agent: agentId, nonce: p.nonce, to: p.to, asset: p.asset, network: p.network, amount: input.amount, validBefore: p.validBefore.toString() };
+    const detail = { ...ctx, agent: agentId, nonce: p.nonce, to: p.to, asset: p.asset, network: p.network, amount: input.amount, validBefore: p.validBefore.toString() };
     // Write-ahead: the intent is on disk before the key is used. If it cannot be written nothing is signed, so the
     // reservation made above is given back.
     try {

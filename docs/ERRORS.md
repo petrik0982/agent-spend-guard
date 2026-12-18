@@ -38,7 +38,7 @@ the agent sees; the signer returns it in the JSON body and writes `sign_denied`.
 | `AUDIT_UNAVAILABLE` | 503 | the signer could not write its intent to the audit log first, so it did not sign |
 | `SIGN_ERROR` | 500 | signing itself failed; written to the audit log |
 | `UNAUTHORIZED` | 401 | missing or wrong token |
-| `FORBIDDEN` | 403 | right token, wrong route (an agent token on an admin route or the reverse) |
+| `FORBIDDEN` | 403 | right token, wrong route: an agent token on an admin route, an admin token on a signing route, a `halt` token on `/v1/resume` or `/v1/stats`, a `stats` token on `/v1/halt` or `/v1/resume` |
 | `TOO_MANY_FAILURES` | 429 | too many bad tokens from this address; a valid token is never blocked |
 | `BAD_JSON`, `BAD_CONTENT_TYPE`, `BODY_TOO_LARGE`, `NOT_FOUND`, `INTERNAL` | 400, 415, 413, 404, 500 | request-shape errors; bodies are limited to 16 KiB |
 
