@@ -9,6 +9,8 @@ export interface SignerConfig {
   auditPath?: string;
   /** Name of the environment variable that holds the audit HMAC key (the key itself never goes into this file). */
   auditKeyEnv?: string;
+  /** Start a new audit file at this size in bytes (at least 4096). Default: one file. */
+  auditMaxBytes?: number;
   killSwitchFile?: string;
   /** Serve HTTPS. Paths to PEM files; `clientCaFile` additionally demands a client certificate signed by that CA (mutual TLS). */
   tls?: { certFile: string; keyFile: string; clientCaFile?: string };
@@ -33,6 +35,7 @@ const TOP_KEYS = [
   "dbPath",
   "auditPath",
   "auditKeyEnv",
+  "auditMaxBytes",
   "killSwitchFile",
   "tls",
   "acknowledgePlaintextKeyOnMainnet",
@@ -141,6 +144,11 @@ export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig
   if (dbPath) out.dbPath = dbPath;
   if (auditPath) out.auditPath = auditPath;
   if (auditKeyEnv) out.auditKeyEnv = auditKeyEnv;
+  if (c.auditMaxBytes !== undefined) {
+    if (typeof c.auditMaxBytes !== "number" || !Number.isInteger(c.auditMaxBytes) || c.auditMaxBytes < 4096)
+      throw new Error("config.auditMaxBytes must be an integer of at least 4096");
+    out.auditMaxBytes = c.auditMaxBytes;
+  }
   if (killSwitchFile) out.killSwitchFile = killSwitchFile;
   if (tls) out.tls = tls;
   if (c.acknowledgePlaintextKeyOnMainnet === true) out.acknowledgePlaintextKeyOnMainnet = true;

@@ -77,6 +77,7 @@ if (cmd === "keygen") {
   if (cfg.auditPath) {
     mkdirSync(dirname(cfg.auditPath), { recursive: true });
     opts.auditPath = cfg.auditPath;
+    if (cfg.auditMaxBytes !== undefined) opts.auditMaxBytes = cfg.auditMaxBytes;
   }
   if (cfg.auditKeyEnv) {
     const k = process.env[cfg.auditKeyEnv];
