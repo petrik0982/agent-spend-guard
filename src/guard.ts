@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { x402Client } from "@x402/core/client";
 import { AuditLog, type AuditOptions } from "./audit.js";
 import { formatAtomic } from "./money.js";
-import { evaluate, evaluateStateless, findAssetRule, parseHttpUrl, resolvePolicy, type ResolvedPolicy } from "./policy.js";
+import { evaluate, evaluateStateless, findAssetRule, normalizeHost, parseHttpUrl, resolvePolicy, type ResolvedPolicy } from "./policy.js";
 import { MemoryStore, type SpendStore } from "./store.js";
 import type { ApprovalRequest, Decision, GuardPolicy, PaymentInput, SpendRecord } from "./types.js";
 
@@ -139,7 +139,7 @@ export class SpendGuard {
     if (actual) {
       input.requestUrl = actual;
       const u = parseHttpUrl(actual);
-      if (u) input.requestHost = u.hostname.toLowerCase();
+      if (u) input.requestHost = normalizeHost(u.hostname);
     }
     return input;
   }

@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./sqlite": {
+      "types": "./dist/store-sqlite.d.ts",
+      "import": "./dist/store-sqlite.js"
     }
   },
   "files": [
@@ -18,7 +22,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.13"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

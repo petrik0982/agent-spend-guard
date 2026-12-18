@@ -15,7 +15,8 @@ import { toClientEvmSigner } from "@x402/evm";
 import { privateKeyToAccount } from "viem/accounts";
 import { createPublicClient, http } from "viem";
 import { baseSepolia } from "viem/chains";
-import { SpendGuard, SqliteStore, usdc } from "../src/index.js";
+import { SqliteStore } from "../src/store-sqlite.js";
+import { SpendGuard, usdc } from "../src/index.js";
 
 const key = process.env.AGENT_PRIVATE_KEY as `0x${string}` | undefined;
 const url = process.env.API_URL;

@@ -1,0 +1,76 @@
+import { assertKnownKeys } from "../policy.js";
+import type { SignerAgent } from "./service.js";
+
+/** The shape of signer.config.json after validation. */
+export interface SignerConfig {
+  listen: { host: string; port: number };
+  keyFile?: string;
+  dbPath?: string;
+  auditPath?: string;
+  killSwitchFile?: string;
+  adminTokenSha256: string;
+  agents: Record<string, SignerAgent>;
+}
+
+export interface ServeFlags {
+  /** Allow in-memory budgets (lost on restart). For development only. */
+  ephemeral: boolean;
+  /** Allow an audit trail that exists only on stdout instead of a file. */
+  stdoutAudit: boolean;
+}
+
+const TOP_KEYS = ["listen", "keyFile", "dbPath", "auditPath", "killSwitchFile", "adminTokenSha256", "agents"] as const;
+const LISTEN_KEYS = ["host", "port"] as const;
+
+/**
+ * Turn the parsed JSON file into a typed config, or throw one readable error. Audit items P3 and P4.
+ *
+ * Why this exists: the CLI used to cast `JSON.parse(...)` straight to the config type, so a misspelled key
+ * ("dbpath") or a missing one silently produced a weaker signer. Here nothing is assumed: unknown keys are errors,
+ * types are checked, and the two settings that make the signer's state durable are required unless the operator
+ * asks for the weak mode by name on the command line.
+ */
+export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("config must be a JSON object");
+  const c = raw as Record<string, unknown>;
+  assertKnownKeys(c, TOP_KEYS, "config");
+
+  const str = (k: string): string | undefined => {
+    const v = c[k];
+    if (v === undefined) return undefined;
+    if (typeof v !== "string" || v === "") throw new Error(`config.${k} must be a non-empty string`);
+    return v;
+  };
+  if (typeof c.adminTokenSha256 !== "string") throw new Error("config.adminTokenSha256 is required (sha256 hex of the admin token)");
+  if (typeof c.agents !== "object" || c.agents === null || Array.isArray(c.agents) || Object.keys(c.agents).length === 0) {
+    throw new Error("config.agents must list at least one agent");
+  }
+
+  let host = "127.0.0.1", port = 4030;
+  if (c.listen !== undefined) {
+    if (typeof c.listen !== "object" || c.listen === null || Array.isArray(c.listen)) throw new Error("config.listen must be an object");
+    const l = c.listen as Record<string, unknown>;
+    assertKnownKeys(l, LISTEN_KEYS, "config.listen");
+    if (l.host !== undefined) { if (typeof l.host !== "string" || l.host === "") throw new Error("config.listen.host must be a string"); host = l.host; }
+    if (l.port !== undefined) {
+      if (typeof l.port !== "number" || !Number.isInteger(l.port) || l.port < 0 || l.port > 65535) throw new Error("config.listen.port must be an integer from 0 to 65535");
+      port = l.port;
+    }
+  }
+
+  const dbPath = str("dbPath"), auditPath = str("auditPath");
+  if (!dbPath && !flags.ephemeral) {
+    throw new Error("config.dbPath is required: without it budgets, rate limits and nonces live in memory and reset on every restart. For development only, start with --ephemeral");
+  }
+  if (!auditPath && !flags.stdoutAudit) {
+    throw new Error("config.auditPath is required: a signer that holds a key must keep its audit trail. For development only, start with --stdout-audit");
+  }
+
+  const out: SignerConfig = { listen: { host, port }, adminTokenSha256: c.adminTokenSha256, agents: c.agents as Record<string, SignerAgent> };
+  const keyFile = str("keyFile"), killSwitchFile = str("killSwitchFile");
+  if (keyFile) out.keyFile = keyFile;
+  if (dbPath) out.dbPath = dbPath;
+  if (auditPath) out.auditPath = auditPath;
+  if (killSwitchFile) out.killSwitchFile = killSwitchFile;
+  return out;
+}

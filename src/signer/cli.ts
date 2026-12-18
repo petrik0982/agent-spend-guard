@@ -3,14 +3,17 @@
  *   tsx src/signer/cli.ts keygen --out data/signer.key       create a key file (0600), print only the address
  *   tsx src/signer/cli.ts token                               print a new random token and its sha256 for the config
  *   tsx src/signer/cli.ts serve --config signer.config.json   run the signer
+ *       [--ephemeral]      development only: keep budgets in memory (they reset on restart)
+ *       [--stdout-audit]   development only: audit trail on stdout instead of a file
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createSignerServer } from "./server.js";
-import { SignerService, sha256Hex, type SignerAgent } from "./service.js";
-import { SqliteStore } from "../store.js";
+import { parseSignerConfig } from "./config.js";
+import { SignerService, sha256Hex } from "./service.js";
+import { SqliteStore } from "../store-sqlite.js";
 
 const [cmd, ...rest] = process.argv.slice(2);
 const arg = (name: string) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : undefined; };
@@ -27,10 +30,13 @@ if (cmd === "keygen") {
   console.log(`token (give to the agent, shown once): ${token}\ntokenSha256 (put in the signer config):  ${sha256Hex(token)}`);
 } else if (cmd === "serve") {
   const cfgPath = arg("config") ?? "signer.config.json";
-  const cfg = JSON.parse(readFileSync(cfgPath, "utf8")) as {
-    listen?: { host?: string; port?: number }; keyFile?: string; dbPath?: string; auditPath?: string; killSwitchFile?: string;
-    adminTokenSha256: string; agents: Record<string, SignerAgent>;
-  };
+  let cfg: ReturnType<typeof parseSignerConfig>;
+  try {
+    cfg = parseSignerConfig(JSON.parse(readFileSync(cfgPath, "utf8")), { ephemeral: rest.includes("--ephemeral"), stdoutAudit: rest.includes("--stdout-audit") });
+  } catch (e) {
+    console.error(`${cfgPath}: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
   // Startup self-checks. They only warn: refusing to start would turn a hardening hint into an outage, and a
   // wrong guess here (rootless containers, odd mounts) must not block someone who knows their setup.
   if (typeof process.getuid === "function" && process.getuid() === 0) {
@@ -46,8 +52,19 @@ if (cmd === "keygen") {
   if (cfg.dbPath) { mkdirSync(dirname(cfg.dbPath), { recursive: true }); opts.store = new SqliteStore(cfg.dbPath); }
   if (cfg.auditPath) { mkdirSync(dirname(cfg.auditPath), { recursive: true }); opts.auditPath = cfg.auditPath; }
   if (cfg.killSwitchFile) opts.killSwitchFile = cfg.killSwitchFile;
-  const svc = new SignerService(opts);
-  const srv = createSignerServer(svc, { host: cfg.listen?.host ?? "127.0.0.1", port: cfg.listen?.port ?? 4030 });
+  if (!cfg.dbPath) console.warn("warning: --ephemeral: budgets, rate limits and nonces are kept in memory and reset on restart. Development only.");
+  if (!cfg.auditPath) {
+    console.warn("warning: --stdout-audit: the audit trail is written to stdout only; capture it somewhere durable.");
+    opts.onAuditEvent = (entry) => console.log(JSON.stringify(entry));
+  }
+  let svc: SignerService;
+  try {
+    svc = new SignerService(opts);
+  } catch (e) {
+    console.error(`${cfgPath}: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+  const srv = createSignerServer(svc, { host: cfg.listen.host, port: cfg.listen.port });
   const { url } = await srv.listen();
   console.log(`signer ${svc.address} listening on ${url}; agents: ${Object.keys(cfg.agents).join(", ")}`);
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void srv.close().then(() => process.exit(0)));
