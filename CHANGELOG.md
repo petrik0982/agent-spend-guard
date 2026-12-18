@@ -24,6 +24,10 @@ someone else's unrelated project.
 
 - **P6:** `SpendGuard` refuses to start without a non-empty `policy.allowedHosts` and `policy.allowedPayTo`, unless `allowAnyHost: true` / `allowAnyPayee: true` is passed. The choice is written to the audit log (`guard_started.anyHost/anyPayee`) and warned on the console. Code that relied on the old permissive default must add one of the two. Attack scenarios and demos opt out explicitly; the attack table is unchanged.
 
+### Added (store)
+
+- **P10:** the SQLite file records its schema version (`PRAGMA user_version = 1`). Files made by earlier builds are upgraded in place (rows and flags kept); files from a newer version are refused and left untouched. Many processes opening one old file together migrate it once. `SqliteStore.prune(olderThanMs)` removes expired history (never automatic). Statements are prepared once instead of per call.
+
 ### Fixed
 
 - **P9 (part 1):** an audit log that cannot be written no longer produces undefined behaviour. The signer writes `sign_authorized` before it signs (new event; `signed` is now the confirmation). Before a signature: refuse with `AUDIT_UNAVAILABLE`. After one: keep the result, keep counting it, halt, call `onAuditFailure`. `AuditLog.append` throws `AuditWriteError` and refuses to append after a torn last line. BREAKING for log consumers: new event `sign_authorized`, and a guard or signer may now halt itself.

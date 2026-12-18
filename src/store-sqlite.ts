@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { SpendStore, StoreTx } from "./store.js";
 import type { SpendRecord } from "./types.js";
 
@@ -9,10 +9,20 @@ import type { SpendRecord } from "./types.js";
  *   import { SqliteStore } from "@petrik0982/agent-spend-guard/sqlite";
  */
 
+/**
+ * Version of the table layout, kept in the file itself (`PRAGMA user_version`). Raise it together with a new step in
+ * `migrate()`; never edit an old step, files in the field have already passed through it.
+ *   0  no version recorded: an empty file, or one made before versions existed (same layout as 1)
+ *   1  tables `spends` and `flags`
+ */
+const SCHEMA_VERSION = 1;
+const MIN_PRUNE_AGE_MS = 2 * 86_400_000;
+
 /** Durable store. Uses BEGIN IMMEDIATE so several processes sharing one file cannot overspend together. */
 export class SqliteStore implements SpendStore {
   private db: DatabaseSync;
-  constructor(path: string) {
+  private q!: { insert: StatementSync; update: StatementSync; get: StatementSync; since: StatementSync; flagGet: StatementSync; flagSet: StatementSync; flagDel: StatementSync };
+  constructor(private readonly path: string) {
     this.db = new DatabaseSync(path);
     // Setting busy_timeout first helps, but SQLite still answers "locked" at once in a few start-up situations (for
     // example while another process is switching the file to WAL), because waiting there could deadlock. So the
@@ -21,6 +31,7 @@ export class SqliteStore implements SpendStore {
     for (let attempt = 0; ; attempt++) {
       try {
         this.initialise();
+        this.prepare();
         return;
       } catch (e) {
         const busy = /database is locked|SQLITE_BUSY|busy/i.test(String((e as Error).message));
@@ -35,16 +46,81 @@ export class SqliteStore implements SpendStore {
     // Reading the mode needs no lock; only switch when the file is not in WAL yet.
     const mode = (this.db.prepare("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode;
     if (mode.toLowerCase() !== "wal") this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS spends (
-        id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL,
-        network TEXT NOT NULL, asset TEXT NOT NULL, amount TEXT NOT NULL, pay_to TEXT NOT NULL,
-        scheme TEXT NOT NULL, host TEXT NOT NULL, url TEXT NOT NULL, tx_hash TEXT
-      );
-      CREATE INDEX IF NOT EXISTS spends_created ON spends(created_at);
-      CREATE TABLE IF NOT EXISTS flags (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    `);
+    this.migrate();
   }
+
+  /**
+   * Bring the file to SCHEMA_VERSION, or refuse. A file from a NEWER version is never opened: it may carry rules or
+   * columns this code does not know, and ignoring them could mean forgetting spend. Looking is cheap and lock-free;
+   * only a file that actually needs a step takes the write lock, and re-reads the version under it, so many processes
+   * opening one old file together migrate it exactly once.
+   */
+  private migrate() {
+    const version = () => Number((this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+    const tooNew = (v: number) => new Error(`${this.path} uses store schema version ${v}, but this version of the package only understands up to ${SCHEMA_VERSION}. Upgrade the package; it is not safe to open this file with older code.`);
+    let v = version();
+    if (v > SCHEMA_VERSION) throw tooNew(v);
+    if (v === SCHEMA_VERSION) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      v = version();
+      if (v > SCHEMA_VERSION) throw tooNew(v);
+      if (v < 1) {
+        // IF NOT EXISTS: a file made before versions existed already has exactly this layout and keeps its rows.
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS spends (
+            id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL,
+            network TEXT NOT NULL, asset TEXT NOT NULL, amount TEXT NOT NULL, pay_to TEXT NOT NULL,
+            scheme TEXT NOT NULL, host TEXT NOT NULL, url TEXT NOT NULL, tx_hash TEXT
+          );
+          CREATE INDEX IF NOT EXISTS spends_created ON spends(created_at);
+          CREATE TABLE IF NOT EXISTS flags (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        `);
+      }
+      // if (v < 2) { ...next step... }
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  private prepare() {
+    const p = (sql: string) => this.db.prepare(sql);
+    this.q = {
+      insert: p("INSERT INTO spends (id, created_at, expires_at, state, network, asset, amount, pay_to, scheme, host, url, tx_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"),
+      update: p("UPDATE spends SET state=?, tx_hash=?, amount=?, expires_at=? WHERE id=?"),
+      get: p("SELECT * FROM spends WHERE id=?"),
+      since: p("SELECT * FROM spends WHERE created_at>=? ORDER BY created_at"),
+      flagGet: p("SELECT value FROM flags WHERE key=?"),
+      flagSet: p("INSERT INTO flags(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"),
+      flagDel: p("DELETE FROM flags WHERE key=?"),
+    };
+  }
+
+  /**
+   * Delete records that can no longer matter, and return how many. A record goes only if BOTH its creation and the end of
+   * its validity are older than `olderThanMs` (at least 2 days), so nothing that still counts in a 24-hour budget and no
+   * nonce of a signature that could still be settled is ever removed.
+   *
+   * Do not use it if any asset has `totalBudget` or the policy has `approveNewPayees`: those read the whole history, and
+   * pruning would make the guard forget what it has already paid. Not called automatically.
+   */
+  prune(olderThanMs: number, now: number = Date.now()): number {
+    if (!Number.isFinite(olderThanMs) || olderThanMs < MIN_PRUNE_AGE_MS) throw new Error("prune: olderThanMs must be at least 2 days (172800000)");
+    const cutoff = now - olderThanMs;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const r = this.db.prepare("DELETE FROM spends WHERE created_at < ? AND expires_at < ?").run(cutoff, cutoff);
+      this.db.exec("COMMIT");
+      return Number(r.changes);
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
   private row(r: Record<string, unknown>): SpendRecord {
     const rec: SpendRecord = {
       id: r.id as string, createdAt: Number(r.created_at), expiresAt: Number(r.expires_at), state: r.state as SpendRecord["state"],
@@ -57,18 +133,18 @@ export class SqliteStore implements SpendStore {
   atomically<T>(fn: (tx: StoreTx) => T): T {
     const db = this.db;
     const tx: StoreTx = {
-      insert: (r) => void db.prepare("INSERT INTO spends (id, created_at, expires_at, state, network, asset, amount, pay_to, scheme, host, url, tx_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(r.id, r.createdAt, r.expiresAt, r.state, r.network, r.asset, r.amount, r.payTo, r.scheme, r.host, r.url, r.txHash ?? null),
+      insert: (r) => void this.q.insert.run(r.id, r.createdAt, r.expiresAt, r.state, r.network, r.asset, r.amount, r.payTo, r.scheme, r.host, r.url, r.txHash ?? null),
       update: (id, p) => {
         const cur = tx.get(id);
         if (!cur) return;
         const n = { ...cur, ...p };
-        db.prepare("UPDATE spends SET state=?, tx_hash=?, amount=?, expires_at=? WHERE id=?").run(n.state, n.txHash ?? null, n.amount, n.expiresAt, id);
+        this.q.update.run(n.state, n.txHash ?? null, n.amount, n.expiresAt, id);
       },
       get: (id) => {
-        const r = db.prepare("SELECT * FROM spends WHERE id=?").get(id);
+        const r = this.q.get.get(id);
         return r ? this.row(r as Record<string, unknown>) : undefined;
       },
-      since: (ms) => db.prepare("SELECT * FROM spends WHERE created_at>=? ORDER BY created_at").all(ms).map((r) => this.row(r as Record<string, unknown>)),
+      since: (ms) => this.q.since.all(ms).map((r) => this.row(r as Record<string, unknown>)),
     };
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -81,12 +157,12 @@ export class SqliteStore implements SpendStore {
     }
   }
   getFlag(k: string) {
-    const r = this.db.prepare("SELECT value FROM flags WHERE key=?").get(k) as { value: string } | undefined;
+    const r = this.q.flagGet.get(k) as { value: string } | undefined;
     return r?.value;
   }
   setFlag(k: string, v: string | undefined) {
-    if (v === undefined) this.db.prepare("DELETE FROM flags WHERE key=?").run(k);
-    else this.db.prepare("INSERT INTO flags(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(k, v);
+    if (v === undefined) this.q.flagDel.run(k);
+    else this.q.flagSet.run(k, v);
   }
   close() { this.db.close(); }
 }
