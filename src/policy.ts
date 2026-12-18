@@ -235,8 +235,14 @@ export function evaluateStateless(policy: ResolvedPolicy, input: PaymentInput): 
 }
 
 export interface HistoryView {
+  /** At least the last 24 hours of records. Without `lifetime` these must be ALL records (lifetime rules read them). */
   records: SpendRecord[];
   now: number;
+  /** Running totals from the store. With it the lifetime budget and the new-recipient rule need no old records. */
+  lifetime?: {
+    settledTotal(network: string, asset: string): bigint;
+    isKnownPayee(payTo: string): boolean;
+  };
 }
 
 /** Full decision: stateless checks, then URL/host rules, budgets, rate, duplicates, then approval need. */
@@ -297,7 +303,11 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
     }
   }
   if (rule.totalBudget !== undefined) {
-    const total = sameAsset.reduce((s, r) => s + amt(r), 0n);
+    // With running totals: everything settled so far plus what is still in flight (not yet settled, so not in the totals).
+    const total = hist.lifetime
+      ? hist.lifetime.settledTotal(input.network, rule.asset) +
+        sameAsset.filter((r) => r.state !== "settled").reduce((s, r) => s + amt(r), 0n)
+      : sameAsset.reduce((s, r) => s + amt(r), 0n);
     if (total + amount > (parseAtomic(rule.totalBudget) as bigint)) {
       return deny("OVER_TOTAL_BUDGET", `would exceed total budget of ${formatAtomic(rule.totalBudget, rule.decimals)} ${rule.symbol}`);
     }
@@ -331,7 +341,9 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
     };
   }
   if (policy.approveNewPayees) {
-    const known = hist.records.some((r) => r.state === "settled" && r.payTo.toLowerCase() === input.payTo.toLowerCase());
+    const known = hist.lifetime
+      ? hist.lifetime.isKnownPayee(input.payTo)
+      : hist.records.some((r) => r.state === "settled" && r.payTo.toLowerCase() === input.payTo.toLowerCase());
     if (!known) return { action: "approve", reason: "first payment to this recipient" };
   }
   return { action: "allow" };

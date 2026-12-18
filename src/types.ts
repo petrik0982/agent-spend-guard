@@ -17,6 +17,12 @@ export interface SpendRecord {
   host: string;
   url: string;
   txHash?: string;
+  /** EIP-3009 authorization nonce of the signature, once one exists. Lets a chain check find out whether it was spent. */
+  nonce?: string;
+  /** Address the authorization pays from (lower case), once a signature exists. */
+  payer?: string;
+  /** Epoch milliseconds after which the authorization can no longer be submitted to the chain (its `validBefore`). */
+  validUntil?: number;
 }
 
 export interface AssetRule {

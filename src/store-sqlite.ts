@@ -15,7 +15,7 @@ import type { SpendRecord } from "./types.js";
  *   0  no version recorded: an empty file, or one made before versions existed (same layout as 1)
  *   1  tables `spends` and `flags`
  */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const MIN_PRUNE_AGE_MS = 2 * 86_400_000;
 
 /** Durable store. Uses BEGIN IMMEDIATE so several processes sharing one file cannot overspend together. */
@@ -29,6 +29,10 @@ export class SqliteStore implements SpendStore {
     flagGet: StatementSync;
     flagSet: StatementSync;
     flagDel: StatementSync;
+    totalGet: StatementSync;
+    totalSet: StatementSync;
+    payeeAdd: StatementSync;
+    payeeGet: StatementSync;
   };
   constructor(private readonly path: string) {
     this.db = new DatabaseSync(path);
@@ -88,7 +92,35 @@ export class SqliteStore implements SpendStore {
           CREATE TABLE IF NOT EXISTS flags (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         `);
       }
-      // if (v < 2) { ...next step... }
+      if (v < 2) {
+        // v2: the facts a chain check needs (nonce, payer, validity), and running totals so that a lifetime budget and the
+        // "new recipient" rule no longer read the whole history. The totals are filled from the settled rows that exist now.
+        const cols = (this.db.prepare("PRAGMA table_info(spends)").all() as Array<{ name: string }>).map((c) => c.name);
+        for (const [name, type] of [
+          ["nonce", "TEXT"],
+          ["payer", "TEXT"],
+          ["valid_until", "INTEGER"],
+        ] as const) {
+          if (!cols.includes(name)) this.db.exec(`ALTER TABLE spends ADD COLUMN ${name} ${type}`);
+        }
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS totals (network TEXT NOT NULL, asset TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY (network, asset));
+          CREATE TABLE IF NOT EXISTS payees (pay_to TEXT PRIMARY KEY);
+          CREATE INDEX IF NOT EXISTS spends_state ON spends(state);
+        `);
+        const sums = new Map<string, { network: string; asset: string; sum: bigint }>();
+        for (const r of this.db.prepare("SELECT network, asset, amount, pay_to FROM spends WHERE state='settled'").all() as Array<
+          Record<string, string>
+        >) {
+          const k = `${r.network}|${String(r.asset).toLowerCase()}`;
+          const e = sums.get(k) ?? { network: String(r.network), asset: String(r.asset).toLowerCase(), sum: 0n };
+          e.sum += BigInt(String(r.amount));
+          sums.set(k, e);
+          this.db.prepare("INSERT OR IGNORE INTO payees(pay_to) VALUES (?)").run(String(r.pay_to).toLowerCase());
+        }
+        for (const e of sums.values())
+          this.db.prepare("INSERT OR REPLACE INTO totals(network, asset, amount) VALUES (?,?,?)").run(e.network, e.asset, e.sum.toString());
+      }
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       this.db.exec("COMMIT");
     } catch (e) {
@@ -101,9 +133,15 @@ export class SqliteStore implements SpendStore {
     const p = (sql: string) => this.db.prepare(sql);
     this.q = {
       insert: p(
-        "INSERT INTO spends (id, created_at, expires_at, state, network, asset, amount, pay_to, scheme, host, url, tx_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO spends (id, created_at, expires_at, state, network, asset, amount, pay_to, scheme, host, url, tx_hash, nonce, payer, valid_until) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       ),
-      update: p("UPDATE spends SET state=?, tx_hash=?, amount=?, expires_at=? WHERE id=?"),
+      update: p("UPDATE spends SET state=?, tx_hash=?, amount=?, expires_at=?, nonce=?, payer=?, valid_until=? WHERE id=?"),
+      totalGet: p("SELECT amount FROM totals WHERE network=? AND asset=?"),
+      totalSet: p(
+        "INSERT INTO totals(network, asset, amount) VALUES (?,?,?) ON CONFLICT(network, asset) DO UPDATE SET amount=excluded.amount",
+      ),
+      payeeAdd: p("INSERT OR IGNORE INTO payees(pay_to) VALUES (?)"),
+      payeeGet: p("SELECT 1 AS x FROM payees WHERE pay_to=?"),
       get: p("SELECT * FROM spends WHERE id=?"),
       since: p("SELECT * FROM spends WHERE created_at>=? ORDER BY created_at"),
       flagGet: p("SELECT value FROM flags WHERE key=?"),
@@ -150,13 +188,23 @@ export class SqliteStore implements SpendStore {
       url: r.url as string,
     };
     if (r.tx_hash) rec.txHash = r.tx_hash as string;
+    if (r.nonce) rec.nonce = r.nonce as string;
+    if (r.payer) rec.payer = r.payer as string;
+    if (r.valid_until !== null && r.valid_until !== undefined) rec.validUntil = Number(r.valid_until);
     return rec;
   }
   atomically<T>(fn: (tx: StoreTx) => T): T {
     const db = this.db;
+    // A payment is added to the running totals exactly once, inside the transaction that makes it settled.
+    const settle = (r: SpendRecord) => {
+      const key = [r.network, r.asset.toLowerCase()] as const;
+      const row = this.q.totalGet.get(...key) as { amount: string } | undefined;
+      this.q.totalSet.run(...key, ((row ? BigInt(row.amount) : 0n) + BigInt(r.amount)).toString());
+      this.q.payeeAdd.run(r.payTo.toLowerCase());
+    };
     const tx: StoreTx = {
-      insert: (r) =>
-        void this.q.insert.run(
+      insert: (r) => {
+        this.q.insert.run(
           r.id,
           r.createdAt,
           r.expiresAt,
@@ -169,13 +217,24 @@ export class SqliteStore implements SpendStore {
           r.host,
           r.url,
           r.txHash ?? null,
-        ),
+          r.nonce ?? null,
+          r.payer ?? null,
+          r.validUntil ?? null,
+        );
+        if (r.state === "settled") settle(r);
+      },
       update: (id, p) => {
         const cur = tx.get(id);
         if (!cur) return;
         const n = { ...cur, ...p };
-        this.q.update.run(n.state, n.txHash ?? null, n.amount, n.expiresAt, id);
+        this.q.update.run(n.state, n.txHash ?? null, n.amount, n.expiresAt, n.nonce ?? null, n.payer ?? null, n.validUntil ?? null, id);
+        if (cur.state !== "settled" && n.state === "settled") settle(n);
       },
+      settledTotal: (network, asset) => {
+        const r = this.q.totalGet.get(network, asset.toLowerCase()) as { amount: string } | undefined;
+        return r ? BigInt(r.amount) : 0n;
+      },
+      isKnownPayee: (payTo) => this.q.payeeGet.get(payTo.toLowerCase()) !== undefined,
       get: (id) => {
         const r = this.q.get.get(id);
         return r ? this.row(r) : undefined;

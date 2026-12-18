@@ -262,9 +262,8 @@ export class SpendGuard {
     const halted = this.haltedReason();
     if (halted) return { action: "deny", code: "HALTED", message: `spending is halted: ${halted}` };
     const now = this.now();
-    const needsAll = this.policy.assets.some((a) => a.totalBudget !== undefined) || this.policy.approveNewPayees;
     return this.store.atomically((tx) => {
-      const d = evaluate(this.policy, input, { records: tx.since(needsAll ? 0 : now - DAY_MS), now });
+      const d = evaluate(this.policy, input, { records: tx.since(now - DAY_MS), now, lifetime: tx });
       return d.action === "approve" && approved ? { action: "allow" as const } : d;
     });
   }
@@ -330,8 +329,7 @@ export class SpendGuard {
     const now = this.now();
     const id = randomUUID();
     const reserved = this.store.atomically((tx) => {
-      const needsAll = this.policy.assets.some((a) => a.totalBudget !== undefined) || this.policy.approveNewPayees;
-      const d = evaluate(this.policy, input, { records: tx.since(needsAll ? 0 : now - DAY_MS), now });
+      const d = evaluate(this.policy, input, { records: tx.since(now - DAY_MS), now, lifetime: tx });
       const ok = d.action === "allow" || (d.action === "approve" && approved);
       if (!ok) return d;
       const rec: SpendRecord = {
