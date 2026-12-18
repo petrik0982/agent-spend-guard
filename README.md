@@ -81,6 +81,10 @@ Everything is denied unless the policy says otherwise: unknown asset, unknown ne
 
 Example transactions (testnet): [0xe07b0779...](https://sepolia.basescan.org/tx/0xe07b07996ac4ed75a59fcf00669f21cc07f9bb625dbf4ad3b7bd029f03011268), [0xbd292722...](https://sepolia.basescan.org/tx/0xbd292722c892fff73865bec87fc6292e857488681637942f544c032cfc9dfabb) (remote-signer run).
 
+## Attack results
+
+12 scenarios (greedy offers, loops, price surges, prompt-injected payees, 24h authorizations, spoofed hosts, unlisted tokens, budget drain, parallel burst, kill switch) played against a hostile mock server with and without the guard. Combined, attacks A1 to A10: bare client **$100.05**, with Spend Guard **$4.01**. One row (L1) shows what it cannot stop. Full table in [docs/ATTACKS.md](docs/ATTACKS.md); reproduce with `npm run attacks`.
+
 ## Signer service: keep the key away from the agent
 
 The guard runs in the agent's process, so an attacker who takes over that process can read the key. The signer fixes that: **the private key lives in a separate process (or container), and the agent only gets a URL and a token.**

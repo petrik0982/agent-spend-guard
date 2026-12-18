@@ -28,7 +28,8 @@
     "demo:server": "tsx examples/mock-x402-server.ts",
     "live": "tsx examples/live/live-e2e.ts",
     "signer": "tsx src/signer/cli.ts",
-    "signer:init": "tsx src/signer/init.ts"
+    "signer:init": "tsx src/signer/init.ts",
+    "attacks": "tsx attacks/run.ts"
   },
   "keywords": [
     "x402",
