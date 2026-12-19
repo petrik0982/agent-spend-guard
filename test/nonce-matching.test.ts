@@ -128,7 +128,11 @@ describe("a failure before signing frees the unsigned reservation, never a signe
     await s.before(); // B, same key
     // B's signing fails: the guard is told through the failure hook
     const store = (s as unknown as { rows: () => SpendRecord[] }).rows;
-    expect(store().map((r) => r.state)).toEqual(["signed", "reserved"]);
+    expect(
+      store()
+        .map((r) => r.state)
+        .sort(),
+    ).toEqual(["reserved", "signed"]); // same millisecond: order is not defined
     await s.fail();
     expect(
       store()
