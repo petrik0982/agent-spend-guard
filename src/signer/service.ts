@@ -232,7 +232,7 @@ export class SignerService {
 
   stats(agentId?: string) {
     const now = this.now();
-    const recs = this.store.atomically((tx) => tx.since(now - DAY_MS));
+    const recs = this.store.atomically((tx) => tx.since(now - DAY_MS).filter((r) => r.createdAt > now - DAY_MS));
     const ids = agentId ? [agentId] : Object.keys(this.opts.agents);
     return {
       address: this.address,
@@ -289,6 +289,7 @@ export class SignerService {
     if (p.validBefore <= nowSec) throw new SignerDenied("EXPIRED", "authorization is already expired");
     const skew = BigInt(this.opts.maxValidAfterSkewSeconds ?? 60);
     if (p.validAfter > nowSec + skew) throw new SignerDenied("VALID_AFTER_FUTURE", "validAfter is too far in the future");
+    if (p.validAfter >= p.validBefore) throw new SignerDenied("TIMEOUT_INVALID", "authorization validity interval is empty");
     const validitySeconds = Number(p.validBefore - nowSec);
 
     const input: PaymentInput = {
@@ -305,10 +306,12 @@ export class SignerService {
     const outcome = this.store.atomically((tx) => {
       if (tx.get(p.nonce)) return { code: "NONCE_REUSED", message: "this nonce was already signed" } as const;
       const mine = tx
-        .since(needsAll ? 0 : nowMs - DAY_MS)
+        .since(needsAll ? 0 : nowMs - Math.max(DAY_MS, pol.duplicateWindowSeconds * 1000))
         .filter((r) => r.host === agentId)
         // A signature may be settled any time before validBefore and we cannot see the chain: count it for the whole window.
-        .map((r) => (r.state === "signed" ? { ...r, expiresAt: Number.MAX_SAFE_INTEGER } : r));
+        // The signer sees no resource URL. Group equivalent requests by agent/asset/payee/amount,
+        // not by the synthetic recorded agent URL; this also handles older ledger rows.
+        .map((r) => ({ ...r, url: input.url, ...(r.state === "signed" ? { expiresAt: Number.MAX_SAFE_INTEGER } : {}) }));
       const d = evaluate(pol, input, { records: mine, now: nowMs });
       if (d.action === "deny") return { code: d.code, message: d.message } as const;
       if (d.action === "approve")

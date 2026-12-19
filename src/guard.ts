@@ -224,7 +224,7 @@ export class SpendGuard {
   /** Current budget picture, for dashboards and tests. */
   stats() {
     const now = this.now();
-    const recs = this.store.atomically((tx) => tx.since(now - DAY_MS));
+    const recs = this.store.atomically((tx) => tx.since(now - DAY_MS).filter((r) => r.createdAt > now - DAY_MS));
     return {
       halted: this.haltedReason(),
       assets: this.policy.assets.map((a) => {
