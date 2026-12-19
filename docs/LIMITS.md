@@ -71,10 +71,10 @@ What this project does **not** protect against. If one of these matters to you, 
   be spent); the caller sees a 3xx. A redirect that changes a POST into a GET drops the body. Not tested: HTTP/2,
   proxies, a non-Node `fetch`.
 - **SQLite store:** synchronous (a busy database blocks the event loop for up to 5 s) and it relies on `node:sqlite`,
-  which Node still marks experimental. The file carries a schema version (`PRAGMA user_version`, currently 1); a file
+  which Node still marks experimental. The file carries a schema version (`PRAGMA user_version`, currently 2); a file
   from before versions existed is upgraded in place on first open, a file from a newer version is refused. There is no
   downgrade. Records are kept until you call `SqliteStore.prune(olderThanMs)` (minimum 2 days; removes only records whose
-  creation and validity both ended before the cut-off); it is never called for you and must not be used with
-  `totalBudget` or `approveNewPayees`, which read the whole history. Not tested: a file on a network drive, a database
+  creation and validity both ended before the cut-off, excluding unresolved signed/disputed rows); it is never called for you.
+  The guard preserves settled lifetime totals and known payees. Do not use pruning as a retention policy on a signer's database: per-agent history and nonce memory must be retained. Not tested: a file on a network drive, a database
   with millions of rows, a power cut during migration (the step runs in one transaction, which SQLite guarantees).
 - **No metrics endpoint**, no request ids in the signer's audit entries, no dry-run (shadow) mode.

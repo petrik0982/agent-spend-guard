@@ -157,8 +157,10 @@ export class SqliteStore implements SpendStore {
    * its validity are older than `olderThanMs` (at least 2 days), so nothing that still counts in a 24-hour budget and no
    * nonce of a signature that could still be settled is ever removed.
    *
-   * Do not use it if any asset has `totalBudget` or the policy has `approveNewPayees`: those read the whole history, and
-   * pruning would make the guard forget what it has already paid. Not called automatically.
+   * Unresolved signed/disputed records must first be counted in the lifetime totals by the guard's presumeSpent().
+   * Keep them here even if ancient: pruning may run before the next payment (or after a long shutdown).
+   * In particular, do not prune a signer's database as a history-retention policy; its signed rows carry nonce
+   * memory and per-agent lifetime budgets. Not called automatically.
    */
   prune(olderThanMs: number, now: number = Date.now()): number {
     if (!Number.isFinite(olderThanMs) || olderThanMs < MIN_PRUNE_AGE_MS)
@@ -166,7 +168,9 @@ export class SqliteStore implements SpendStore {
     const cutoff = now - olderThanMs;
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const r = this.db.prepare("DELETE FROM spends WHERE created_at < ? AND expires_at < ?").run(cutoff, cutoff);
+      const r = this.db
+        .prepare("DELETE FROM spends WHERE created_at < ? AND expires_at < ? AND state NOT IN ('signed','disputed')")
+        .run(cutoff, cutoff);
       this.db.exec("COMMIT");
       return Number(r.changes);
     } catch (e) {

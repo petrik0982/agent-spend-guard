@@ -258,6 +258,44 @@ describe("the guard with lifetime rules and long history", () => {
     g.attach(c as never);
     return h;
   };
+  it("pruning before the next payment cannot erase unresolved signatures from the lifetime budget", async () => {
+    const dbPath = join(tmp(), "unresolved.db");
+    let store = new SqliteStore(dbPath);
+    for (const [id, state] of [
+      ["signed", "signed"],
+      ["disputed", "disputed"],
+    ] as const) {
+      store.atomically((tx) =>
+        tx.insert(
+          rec(id, {
+            state,
+            amount: usdc("1.50"),
+            asset: USDC_BASE_SEPOLIA,
+            createdAt: NOW - 10 * DAY,
+            expiresAt: NOW - 9 * DAY,
+          }),
+        ),
+      );
+    }
+    expect(store.prune(3 * DAY, NOW)).toBe(0);
+    store.close();
+    store = new SqliteStore(dbPath);
+    try {
+      const h = await spend(make(store));
+      const decision = await h.onBeforePaymentCreation!({
+        paymentRequired: { resource: { url: "https://api.example.com/x" }, accepts: [] },
+        selectedRequirements: reqs,
+      } as never);
+      expect(decision).toMatchObject({ abort: true, reason: expect.stringContaining("OVER_TOTAL_BUDGET") });
+      expect(store.atomically((tx) => tx.settledTotal(BASE_SEPOLIA, USDC_BASE_SEPOLIA))).toBe(BigInt(usdc("3")));
+      expect(store.prune(3 * DAY, NOW)).toBe(2);
+      expect(store.prune(3 * DAY, NOW)).toBe(0);
+      expect(store.atomically((tx) => tx.settledTotal(BASE_SEPOLIA, USDC_BASE_SEPOLIA))).toBe(BigInt(usdc("3")));
+    } finally {
+      store.close();
+    }
+  });
+
   it("settled payments older than a day, and then pruned, still count against the lifetime budget", async () => {
     const dbPath = join(tmp(), "g.db");
     const store = new SqliteStore(dbPath);
