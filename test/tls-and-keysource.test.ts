@@ -16,6 +16,7 @@
  *
  * The certificates in test/fixtures/tls are throw-away fixtures whose private keys are public on purpose.
  */
+import { transferAuthorizationFields } from "./support/typed-data.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -73,14 +74,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 const typed = () => ({
   domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA },
   types: {
-    TransferWithAuthorization: [
-      { name: "from", type: "address" },
-      { name: "to", type: "address" },
-      { name: "value", type: "uint256" },
-      { name: "validAfter", type: "uint256" },
-      { name: "validBefore", type: "uint256" },
-      { name: "nonce", type: "bytes32" },
-    ],
+    TransferWithAuthorization: transferAuthorizationFields(),
   },
   primaryType: "TransferWithAuthorization",
   message: {

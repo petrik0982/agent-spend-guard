@@ -1,3 +1,4 @@
+import { captureGuardHooks } from "../support/guard-hooks.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -215,18 +216,7 @@ describe("independent signer product contract", () => {
     const url = settledUrl;
     let now = START + DAY + 1;
     const guard = new SpendGuard({ policy, store, now: () => now, allowAnyHost: true, allowAnyPayee: true });
-    const hook: { before?: (c: never) => Promise<unknown> } = {};
-    const client = {
-      registerPolicy: () => client,
-      onBeforePaymentCreation: (cb: (c: never) => Promise<unknown>) => {
-        hook.before = cb;
-        return client;
-      },
-      onAfterPaymentCreation: () => client,
-      onPaymentCreationFailure: () => client,
-      onPaymentResponse: () => client,
-    };
-    guard.attach(client as never);
+    const hook = captureGuardHooks(guard);
     const pay = () =>
       hook.before!({
         paymentRequired: { resource: { url } },

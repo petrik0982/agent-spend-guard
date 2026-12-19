@@ -9,36 +9,10 @@ import { describe, expect, it } from "vitest";
 import { evaluate, hostMatches, normalizeHost, resolvePolicy, usdc } from "../src/index.js";
 import type { GuardPolicy, PaymentInput, SpendRecord } from "../src/index.js";
 import { assertKnownKeys, parseHttpUrl, recordCounts } from "../src/policy.js";
-import { BASE_SEPOLIA, PAY_TO, USDC_BASE_SEPOLIA, ATTACKER } from "../examples/mock-x402-server.js";
+import { PAY_TO, USDC_BASE_SEPOLIA, ATTACKER } from "../examples/mock-x402-server.js";
 import { policy, rule } from "./helpers.js";
+import { NOW, input, rec } from "./support/policy-fixtures.js";
 
-const NOW = 1_800_000_000_000;
-const input = (o: Partial<PaymentInput> = {}): PaymentInput => ({
-  url: "https://api.example.com/x",
-  requestUrl: "https://api.example.com/x",
-  requestHost: "api.example.com",
-  network: BASE_SEPOLIA,
-  asset: USDC_BASE_SEPOLIA,
-  amount: usdc("0.10"),
-  payTo: PAY_TO,
-  scheme: "exact",
-  maxTimeoutSeconds: 60,
-  ...o,
-});
-const rec = (o: Partial<SpendRecord> = {}): SpendRecord => ({
-  id: Math.random().toString(36),
-  createdAt: NOW - 3_600_000,
-  expiresAt: NOW - 3_600_000 + 120_000,
-  state: "settled",
-  network: BASE_SEPOLIA,
-  asset: USDC_BASE_SEPOLIA,
-  amount: usdc("1"),
-  payTo: PAY_TO,
-  scheme: "exact",
-  host: "api.example.com",
-  url: "https://api.example.com/x",
-  ...o,
-});
 const run = (pol: GuardPolicy, i: PaymentInput, records: SpendRecord[] = []) => evaluate(resolvePolicy(pol), i, { records, now: NOW });
 const verdict = (d: ReturnType<typeof run>) => (d.action === "deny" ? d.code : d.action);
 const message = (d: ReturnType<typeof run>) => (d.action === "deny" ? d.message : d.action === "approve" ? d.reason : "");

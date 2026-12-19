@@ -1,4 +1,5 @@
 /** A budget oracle for the signer itself, independently of the guard and the HTTP layer. */
+import { transferAuthorizationFields } from "./support/typed-data.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,14 +17,7 @@ const DAY = 86_400_000;
 const typed = (nonce: number, now = NOW) => ({
   domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA },
   types: {
-    TransferWithAuthorization: [
-      { name: "from", type: "address" },
-      { name: "to", type: "address" },
-      { name: "value", type: "uint256" },
-      { name: "validAfter", type: "uint256" },
-      { name: "validBefore", type: "uint256" },
-      { name: "nonce", type: "bytes32" },
-    ],
+    TransferWithAuthorization: transferAuthorizationFields(),
   },
   primaryType: "TransferWithAuthorization",
   message: {

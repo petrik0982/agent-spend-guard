@@ -12,13 +12,13 @@
  *  6. Facts the check needs (nonce, payer, validBefore) are stored with the signature, in both stores.
  *  7. Reconcile is idempotent and never moves a record twice (settled once, counted once in the lifetime totals).
  */
+import { captureGuardHooks } from "./support/guard-hooks.js";
 import { describe, expect, it } from "vitest";
 import { MemoryStore, SpendGuard, usdc, viemChainVerifier } from "../src/index.js";
 import type { AuthorizationQuery, AuthorizationStatus, ChainVerifier, ReadContractClient, SpendRecord } from "../src/index.js";
 import { BASE_SEPOLIA, PAY_TO, USDC_BASE_SEPOLIA } from "../examples/mock-x402-server.js";
 import { policy } from "./helpers.js";
 
-type Hook = (ctx: never) => Promise<unknown>;
 const URL_ = "https://api.example.com/x";
 const N1 = "0x" + "11".repeat(32);
 const PAYER = "0x" + "ab".repeat(20);
@@ -48,16 +48,7 @@ function setup(verifier: ChainVerifier | undefined, grace?: number) {
     ...(verifier ? { chainVerifier: verifier } : {}),
     ...(grace !== undefined ? { reconcileGraceSeconds: grace } : {}),
   });
-  const h: Record<string, Hook> = {};
-  const client: Record<string, unknown> = { registerPolicy: () => client };
-  for (const [n, k] of [
-    ["onBeforePaymentCreation", "before"],
-    ["onAfterPaymentCreation", "after"],
-    ["onPaymentCreationFailure", "failure"],
-    ["onPaymentResponse", "response"],
-  ] as const)
-    client[n] = (fn: Hook) => ((h[k] = fn), client);
-  guard.attach(client as never);
+  const h = captureGuardHooks(guard);
   const validBefore = (offsetSec: number) => String(Math.floor(T0 / 1000) + offsetSec);
   const payload = (nonce: string, vb = validBefore(60)) => ({
     x402Version: 2,

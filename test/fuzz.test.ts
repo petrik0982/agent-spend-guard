@@ -9,6 +9,7 @@
  *     one with one field mutated is either refused or parsed to exactly the mutated value.
  *  D. Chain-of-hostile-JSON bodies for the 402 / receipt paths never crash the guard hooks.
  */
+import { transferAuthorizationFields } from "./support/typed-data.js";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { evaluate, parseAtomic, resolvePolicy, toAtomic, formatAtomic } from "../src/index.js";
@@ -204,14 +205,7 @@ describe("C. the signer's parser sees only hostile typed data", () => {
   const good = () => ({
     domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA },
     types: {
-      TransferWithAuthorization: [
-        { name: "from", type: "address" },
-        { name: "to", type: "address" },
-        { name: "value", type: "uint256" },
-        { name: "validAfter", type: "uint256" },
-        { name: "validBefore", type: "uint256" },
-        { name: "nonce", type: "bytes32" },
-      ],
+      TransferWithAuthorization: transferAuthorizationFields(),
     },
     primaryType: "TransferWithAuthorization",
     message: {

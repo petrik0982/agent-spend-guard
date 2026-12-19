@@ -4,13 +4,13 @@
  * start write to the audit log, the exact lifetime of a reservation, the approval race, what a receipt is allowed to put into the
  * log, which records `reconcile()` asks the chain about, and the edges of the queue of unanswered payments.
  */
+import { captureGuardHooks } from "./support/guard-hooks.js";
 import { describe, expect, it } from "vitest";
 import { MemoryStore, SpendGuard, usdc } from "../src/index.js";
 import type { ApprovalRequest, SpendRecord } from "../src/index.js";
 import { BASE_SEPOLIA, PAY_TO, USDC_BASE_SEPOLIA } from "../examples/mock-x402-server.js";
 import { policy } from "./helpers.js";
 
-type Hook = (ctx: never) => Promise<unknown>;
 const URL_ = "https://api.example.com/x";
 const T0 = Date.UTC(2026, 5, 1, 12);
 const N1 = "0x" + "11".repeat(32);
@@ -57,16 +57,7 @@ function rig(
     ...(opts.verifier ? { chainVerifier: opts.verifier } : {}),
     ...(opts.killSwitchFile ? { killSwitchFile: opts.killSwitchFile } : {}),
   });
-  const h: Record<string, Hook> = {};
-  const client: Record<string, unknown> = { registerPolicy: () => client };
-  for (const [n, k] of [
-    ["onBeforePaymentCreation", "before"],
-    ["onAfterPaymentCreation", "after"],
-    ["onPaymentCreationFailure", "failure"],
-    ["onPaymentResponse", "response"],
-  ] as const)
-    client[n] = (fn: Hook) => ((h[k] = fn), client);
-  guard.attach(client as never);
+  const h = captureGuardHooks(guard);
   const before = (r = reqs()) =>
     h.before!({ paymentRequired: { resource: { url: URL_ }, accepts: [] }, selectedRequirements: r } as never) as Promise<
       { abort?: boolean; reason?: string } | undefined
@@ -312,17 +303,8 @@ describe("the approval race: what is true at the moment of signing decides, not 
       approver: () => new Promise<boolean>(() => undefined),
       approvalTimeoutMs: 20,
     });
-    const h: Record<string, Hook> = {};
-    const c: Record<string, unknown> = { registerPolicy: () => c };
-    for (const [n, k] of [
-      ["onBeforePaymentCreation", "b"],
-      ["onAfterPaymentCreation", "a"],
-      ["onPaymentCreationFailure", "f"],
-      ["onPaymentResponse", "r"],
-    ] as const)
-      c[n] = (fn: Hook) => ((h[k] = fn), c);
-    g.attach(c as never);
-    const out = (await h.b!({
+    const h = captureGuardHooks(g);
+    const out = (await h.before!({
       paymentRequired: { resource: { url: URL_ }, accepts: [] },
       selectedRequirements: reqs(usdc("0.8")),
     } as never)) as { reason: string };
@@ -573,16 +555,9 @@ describe("the queue of unanswered payments, at its edges", () => {
       requirements: reqs(),
       settleResponse: { success: true, transaction: "0x1" },
     };
-    const c: Record<string, Hook> = {};
     const g2 = new SpendGuard({ policy: policy({ requireResourceHostMatch: false }), allowAnyHost: true, allowAnyPayee: true });
-    g2.attach({
-      registerPolicy: () => c,
-      onBeforePaymentCreation: () => c,
-      onAfterPaymentCreation: () => c,
-      onPaymentCreationFailure: () => c,
-      onPaymentResponse: (fn: Hook) => ((c.r = fn), c),
-    } as never);
-    await c.r!(resp as never); // a guard that never reserved anything ignores it without throwing
+    const c = captureGuardHooks(g2);
+    await c.response!(resp as never); // a guard that never reserved anything ignores it without throwing
     expect(r.rows()[0]!.state).toBe("signed");
   });
 });

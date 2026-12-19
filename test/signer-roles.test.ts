@@ -10,6 +10,7 @@
  *  4. Every audit entry a request causes carries that request's id and the caller's address, and the response
  *     returns the same id, so a log line can be matched to a call.
  */
+import { transferAuthorizationFields } from "./support/typed-data.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -60,14 +61,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 const typed = () => ({
   domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA },
   types: {
-    TransferWithAuthorization: [
-      { name: "from", type: "address" },
-      { name: "to", type: "address" },
-      { name: "value", type: "uint256" },
-      { name: "validAfter", type: "uint256" },
-      { name: "validBefore", type: "uint256" },
-      { name: "nonce", type: "bytes32" },
-    ],
+    TransferWithAuthorization: transferAuthorizationFields(),
   },
   primaryType: "TransferWithAuthorization",
   message: {

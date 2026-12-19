@@ -1,4 +1,6 @@
 /** Operator controls remain fail-closed even during an audit failure or an asynchronous key operation. */
+import { captureGuardHooks } from "./support/guard-hooks.js";
+import { transferAuthorizationFields } from "./support/typed-data.js";
 import { randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -13,14 +15,7 @@ function typed() {
   return {
     domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA },
     types: {
-      TransferWithAuthorization: [
-        { name: "from", type: "address" },
-        { name: "to", type: "address" },
-        { name: "value", type: "uint256" },
-        { name: "validAfter", type: "uint256" },
-        { name: "validBefore", type: "uint256" },
-        { name: "nonce", type: "bytes32" },
-      ],
+      TransferWithAuthorization: transferAuthorizationFields(),
     },
     primaryType: "TransferWithAuthorization",
     message: {
@@ -50,18 +45,7 @@ function guardRig() {
     allowAnyPayee: true,
     store,
   });
-  const hook: { before?: (c: never) => Promise<unknown> } = {};
-  const client = {
-    registerPolicy: () => client,
-    onBeforePaymentCreation: (cb: (c: never) => Promise<unknown>) => {
-      hook.before = cb;
-      return client;
-    },
-    onAfterPaymentCreation: () => client,
-    onPaymentCreationFailure: () => client,
-    onPaymentResponse: () => client,
-  };
-  guard.attach(client as never);
+  const hook = captureGuardHooks(guard);
   const pay = () =>
     hook.before!({
       paymentRequired: { resource: { url: "https://api.example.com" } },

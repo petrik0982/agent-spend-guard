@@ -1,3 +1,4 @@
+import { transferAuthorizationFields } from "./support/typed-data.js";
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,14 +62,7 @@ const nonce = () => "0x" + randomBytes(32).toString("hex");
 const td = (over: Record<string, unknown> = {}, domainOver: Record<string, unknown> = {}) => ({
   domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA, ...domainOver },
   types: {
-    TransferWithAuthorization: [
-      { name: "from", type: "address" },
-      { name: "to", type: "address" },
-      { name: "value", type: "uint256" },
-      { name: "validAfter", type: "uint256" },
-      { name: "validBefore", type: "uint256" },
-      { name: "nonce", type: "bytes32" },
-    ],
+    TransferWithAuthorization: transferAuthorizationFields(),
   },
   primaryType: "TransferWithAuthorization",
   message: {

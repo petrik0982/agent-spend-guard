@@ -17,6 +17,7 @@
  *      same allow/deny sequence (the books do not depend on receipts at all).
  * A failure prints the seed and the shrunk counter-example; set FC_SEED to replay.
  */
+import { captureGuardHooks } from "./support/guard-hooks.js";
 import fc from "fast-check";
 import { mkdtempSync, rmSync, writeFileSync, existsSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,7 +44,6 @@ const NUM_RUNS = Number(process.env.FC_RUNS ?? 150);
 const seed = process.env.FC_SEED ? Number(process.env.FC_SEED) : undefined;
 const params = { numRuns: NUM_RUNS, ...(seed !== undefined ? { seed } : {}) };
 
-type Hook = (ctx: never) => Promise<unknown>;
 const reqsFor = (amount: string) => ({
   scheme: "exact",
   network: BASE_SEPOLIA,
@@ -78,16 +78,7 @@ function rig(
     now: () => now,
     ...(opts.killSwitchFile ? { killSwitchFile: opts.killSwitchFile } : {}),
   });
-  const h: Record<string, Hook> = {};
-  const client: Record<string, unknown> = { registerPolicy: () => client };
-  for (const [n, k] of [
-    ["onBeforePaymentCreation", "before"],
-    ["onAfterPaymentCreation", "after"],
-    ["onPaymentCreationFailure", "failure"],
-    ["onPaymentResponse", "response"],
-  ] as const)
-    client[n] = (fn: Hook) => ((h[k] = fn), client);
-  guard.attach(client as never);
+  const h = captureGuardHooks(guard);
   return {
     guard,
     setNow: (t: number) => void (now = t),

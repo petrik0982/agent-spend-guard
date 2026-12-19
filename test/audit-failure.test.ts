@@ -9,6 +9,7 @@
  * The failure is injected by making append() throw for one named event, which hits exactly the step under test.
  * One test uses a real deleted directory to prove the same path happens with a real I/O error.
  */
+import { transferAuthorizationFields } from "./support/typed-data.js";
 import { mkdtempSync, rmSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -121,14 +122,7 @@ describe("signer side (SignerService)", () => {
   const typed = () => ({
     domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA },
     types: {
-      TransferWithAuthorization: [
-        { name: "from", type: "address" },
-        { name: "to", type: "address" },
-        { name: "value", type: "uint256" },
-        { name: "validAfter", type: "uint256" },
-        { name: "validBefore", type: "uint256" },
-        { name: "nonce", type: "bytes32" },
-      ],
+      TransferWithAuthorization: transferAuthorizationFields(),
     },
     primaryType: "TransferWithAuthorization",
     message: {

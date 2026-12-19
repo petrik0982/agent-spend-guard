@@ -5,6 +5,7 @@
  *  W6: addresses and networks in a policy are validated when the policy is loaded: a typo or an unsupported chain family fails
  *      at start-up, not at the first payment, and no address is ever case-folded by accident.
  */
+import { transferAuthorizationFields } from "./support/typed-data.js";
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -45,14 +46,7 @@ describe("W5: the signer records what a chain check needs", () => {
     const typed = {
       domain: { name: "USDC", version: "2", chainId: 84532, verifyingContract: USDC_BASE_SEPOLIA },
       types: {
-        TransferWithAuthorization: [
-          { name: "from", type: "address" },
-          { name: "to", type: "address" },
-          { name: "value", type: "uint256" },
-          { name: "validAfter", type: "uint256" },
-          { name: "validBefore", type: "uint256" },
-          { name: "nonce", type: "bytes32" },
-        ],
+        TransferWithAuthorization: transferAuthorizationFields(),
       },
       primaryType: "TransferWithAuthorization",
       message: {

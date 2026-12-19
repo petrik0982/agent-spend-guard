@@ -5,6 +5,7 @@
  * signature's own validity says. T8 pins the strictness of the EIP-712 type description, where one lenient check
  * would let a message with a different shape than EIP-3009 through to the key.
  */
+import { transferAuthorizationFields } from "./support/typed-data.js";
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -14,14 +15,7 @@ import { BASE_SEPOLIA, PAY_TO, USDC_BASE_SEPOLIA } from "../examples/mock-x402-s
 
 const account = privateKeyToAccount(generatePrivateKey());
 const TOKEN = "t".repeat(30);
-const FIELDS = [
-  { name: "from", type: "address" },
-  { name: "to", type: "address" },
-  { name: "value", type: "uint256" },
-  { name: "validAfter", type: "uint256" },
-  { name: "validBefore", type: "uint256" },
-  { name: "nonce", type: "bytes32" },
-];
+const FIELDS = transferAuthorizationFields();
 const typedData = (atMs: number, over: Record<string, unknown> = {}) => {
   const s = Math.floor(atMs / 1000);
   return {

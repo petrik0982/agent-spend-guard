@@ -1,4 +1,5 @@
 // Public-input builders only; deliberately no imports from production code.
+import { transferAuthorizationFields } from "../support/typed-data.js";
 import type { Request } from "./signer-model.js";
 
 const address = (digit: string): `0x${string}` => `0x${digit.repeat(40)}`;
@@ -25,14 +26,7 @@ export const typed = (r: Request, now: number) => ({
   domain: { name: "Mock token", version: "1", chainId: r.network ? 84532 : 11155111, verifyingContract: assets[r.asset] },
   primaryType: "TransferWithAuthorization",
   types: {
-    TransferWithAuthorization: [
-      { name: "from", type: "address" },
-      { name: "to", type: "address" },
-      { name: "value", type: "uint256" },
-      { name: "validAfter", type: "uint256" },
-      { name: "validBefore", type: "uint256" },
-      { name: "nonce", type: "bytes32" },
-    ],
+    TransferWithAuthorization: transferAuthorizationFields(),
   },
   message: {
     from: r.payer ? payer : address("6"),
