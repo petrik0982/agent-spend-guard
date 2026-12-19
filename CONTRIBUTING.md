@@ -48,3 +48,11 @@ npx stryker run --mutate "src/policy.ts"
 ## Reporting a vulnerability
 
 Not here: see `SECURITY.md`.
+
+## New guarantees and product-level review
+
+Use [docs/SPECIFICATION-TESTING.md](docs/SPECIFICATION-TESTING.md) to record the operator's objective, independent
+oracle, plausible environment failures, positive case and shortest counterexample. Review safety, usability, economic
+correctness, resource usage, concurrency, recovery and compatibility together. Reuse established shared modules and
+test-support fixtures, without letting the production evaluator determine its own expected results. Preserve behavior
+unless a documented bug or an explicitly agreed contract change requires otherwise; mark breaking changes.

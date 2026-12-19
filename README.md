@@ -206,7 +206,7 @@ All of these are covered by tests (`npm test`; the suite includes dedicated regr
 | `requireResourceHostMatch` | deny if the 402 names a different host than the one requested | `true` |
 | `maxTimeoutSeconds` | longest signed-authorization validity accepted | `300` |
 | `maxPaymentsPerMinute` | across all hosts | `30` |
-| `duplicateWindowSeconds` | identical payment (url, payee, amount, asset) inside this window is a loop; `0` disables. A slower loop is stopped only by the rate limit and the daily budget | `3` |
+| `duplicateWindowSeconds` | identical payment (url, payee, amount, asset) inside this window is a loop; `0` disables. Guard pruning must retain this window. Signer has no URL: if enabled it groups identical agent/network/asset/payee/amount requests, default `0`. | `3` (guard) |
 
 Controls: `guard.halt(reason)`, `guard.resume()`, `guard.stats()`, `guard.audit`, `AuditLog.verifyFile(path)`.
 The resolved policy is frozen: nothing the agent does at runtime can loosen it.
@@ -238,9 +238,16 @@ The full lists: [docs/LIMITS.md](docs/LIMITS.md), [docs/THREAT_MODEL.md](docs/TH
 - **The audit log is tamper-evident, not tamper-proof.** The chain is an unkeyed SHA-256: it catches edits and deleted lines, but whoever can write the file can recompute every hash, and a truncated tail is invisible. In-process, that writer is the agent itself. Ship entries off the box with `onAuditEvent` if that matters to you. Use one log file per process.
 - **The signer keeps the key in plain text in `.signer.env`.** The container itself is hardened (compiled code only, user `node`, read-only filesystem, no capabilities, memory and process limits), but a key in an env file is still a key on disk. Fine for a testnet throwaway key; for real money use a secrets manager or an HSM/KMS-backed signer. That is not built yet.
 - **The hardened signer image has not been run through an external container scan,** and on Linux hosts the bind-mounted `signer-data/` must be writable by uid 1000 (`chown -R 1000:1000 signer-data`).
-- **The loop check is a 3-second window.** A slow loop is caught by the rate limit and the daily budget, not by `DUPLICATE`.
+- **The guard loop check defaults to a 3-second window; explicitly longer windows require retaining the history.** A slow loop is caught by the rate limit and the daily budget, not by `DUPLICATE`.
 - A payment that was signed but whose outcome is unknown is counted as spent until its authorization expires. This is deliberately conservative and can briefly under-use the budget.
 
 ## License
 
 MIT
+
+### Specification testing and exploration
+
+`npm run test:specification` compares generated histories and key-provider schedules against an independent contract,
+not the production evaluator. It also searches for counterexamples to product-level assumptions, including clock, settlement,
+wallet-wide limits, halt and provider outcomes. See [docs/SPECIFICATION-TESTING.md](docs/SPECIFICATION-TESTING.md) for
+replay, evidence, limitations and owner acceptance decisions. A green suite is not a proof of real-funds readiness.

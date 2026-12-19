@@ -79,3 +79,11 @@ What this project does **not** protect against. If one of these matters to you, 
   with millions of rows, a power cut during migration (the step runs in one transaction, which SQLite guarantees).
 - **No metrics endpoint**, no dry-run (shadow) mode. Signer requests have IDs in HTTP responses and relevant audit events. Liveness and readiness are distinct probes; readiness is not a write or key-provider test.
 - **Clock and crash gap:** injected time is tested, but production wall-clock jumps, snapshot rollback and delayed signing across reservation expiry need stronger accounting. See INVARIANTS.md.
+
+### Product assumptions challenged by independent models
+
+The authorization admission cap is not a cap on debits settled in a later rolling window; per-agent allowances are not
+wallet-wide allowances. Wall-clock changes can alter budget windows. The active halt flag does not fence every
+pre-halt operation across a halt/resume cycle. A custom external key provider's exception is not, on its own, proof
+that a signature never escaped. See [SPECIFICATION-TESTING.md](SPECIFICATION-TESTING.md) for bounded witnesses and
+proposed stronger requirements. Do not use those proposed controls as current guarantees.

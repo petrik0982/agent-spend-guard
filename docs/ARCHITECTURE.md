@@ -9,7 +9,7 @@
    signs one kind of message and applies the agent's own limits, so even a fully compromised agent gets at most its
    remaining budget.
 
-The policy functions (`src/policy.ts`) are pure and shared: the guard and the signer call the same `evaluate`.
+The policy functions (`src/policy.ts`) are pure and shared: the guard and the signer call the same `evaluate`. The pure rolling-day predicate and history horizon also live in policy.ts; the shared store helper provides the consistent transactional dashboard view. The tested import boundaries and public entries are unchanged.
 
 ## Modules
 

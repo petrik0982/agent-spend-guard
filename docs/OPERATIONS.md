@@ -88,3 +88,13 @@ and policy version. A restore to an older state can resurrect already spent budg
 offline and compare all authorization and on-chain history against external evidence before allowing any key use.
 If history is incomplete, remain halted and rotate to a fresh wallet after reconciliation. No tested rollback-detection
 protocol, automated restore or production disaster-recovery guarantee is provided yet.
+
+## 5. Requirement exploration and retention
+
+Run `npm run test:specification` before reviewing a change to an economic or security guarantee. For extended replay
+use the seed/path instructions in [SPECIFICATION-TESTING.md](SPECIFICATION-TESTING.md). Review model-level counterexamples
+with the owner separately from implementation regressions. A passing suite does not resolve the stronger product
+guarantees. For guard SQLite pruning, retain at least the configured duplicate window as well as the minimum two-day
+retention; never prune signer history as a retention policy. Dashboard amounts track admission windows, not actual
+settlement-time debits. External provider timeouts with uncertain signing outcomes require investigation, not an
+assumption that nothing was signed.

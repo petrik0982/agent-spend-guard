@@ -121,3 +121,12 @@ Local result: **8/8 killed**. This is not an aggregate mutation score and does n
 
 The previous full Stryker output is historical. New full module runs and survivor classification against this candidate
 remain pending. Do not raise reported scores by inferring them from coverage or this hand-selected gate.
+
+## Independent contract mutants
+
+The focused security gate now has thirteen targeted regressions (eight existing, five new distinct controls). The new mutations
+reintroduce broken signer duplicate matching, truncated shared duplicate history, inclusive shared stats boundary,
+missing empty-interval validation, and rounding down a fractional microdollar. The independent oracle or direct
+requirement test must fail by name. The shared cutoff and stats mutants each require **both** service-specific assertions to fail; two duplicate mutation definitions were consolidated. Separately, five flawed product-level hypotheses have shortest bounded model
+witnesses (plus the deny-all liveness control), as described in [SPECIFICATION-TESTING.md](SPECIFICATION-TESTING.md).
+This is not a new Stryker score.

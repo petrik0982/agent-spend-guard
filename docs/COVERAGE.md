@@ -2,16 +2,21 @@
 
 ## Current candidate, 2026-12-19
 
-Measured locally on Node 24.24.0, Vitest 5.1.2, with `FC_SEED=20261219 FC_RUNS=300 npm run coverage`: 37 files, 711 tests passed. The v8 coverage floors were not lowered.
+Measured locally on Node 24.24.0, Vitest 5.1.2, with `FC_SEED=20261219 FC_RUNS=300 npm run coverage`: **40 files, 729 tests passed**. The v8 coverage floors were not lowered.
 
 | Metric | Measured | Existing floor |
 |---|---:|---:|
-| Lines | 98.54 % | 95 % |
-| Statements | 97.40 % | 92 % |
-| Branches | 94.69 % | 85 % |
-| Functions | 98.84 % | 95 % |
+| Lines | 98.87 % | 95 % |
+| Statements | 97.87 % | 92 % |
+| Branches | 95.02 % | 85 % |
+| Functions | 99.23 % | 95 % |
 
-The original main commit `918eace` passed 678 tests; the candidate adds 33 tests net and corrects two nonce tests that asserted the wrong behavior. Guard branch coverage: 89.23%; remote: 75.75%; signer service: 91.26%. These results are for this local run, not the Node matrix, Docker, or a mutation score.
+The original main commit `918eace` passed 678 tests; the previous candidate passed 711. The new independent contract,
+falsification and schedule suites add 18 tests; common test fixtures were extracted without removing assertions.
+Guard branch coverage: 89.23%; remote: 75.75%; signer service: 93.75%. A separate campaign with seed 20261219 and 1000
+runs per property passed 3000 generated histories/schedules. The 13 distinct targeted mutants were killed, including
+two shared-control mutations which fail both service-specific assertions. These are local results, not a Node matrix,
+Docker acceptance, general Stryker score or real-funds assurance. See SPECIFICATION-TESTING.md.
 
 ## Historical baseline (kept for comparison)
 

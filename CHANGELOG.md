@@ -6,6 +6,10 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 ## [Unreleased]
 
 ### Fixed
+- **BREAKING (explicit duplicate policy):** signer duplicate detection now works when enabled; identical agent/network/asset/payee/amount requests inside the configured window are refused even with a new nonce. Default remains disabled. Older signer ledger rows continue to work.
+- **BREAKING (long duplicate windows):** guard and signer look back over the configured duplicate window even when it exceeds one day. Guard operators must retain that history when pruning.
+- **BREAKING (validity):** the signer refuses an empty or inverted authorization interval with `TIMEOUT_INVALID` before invoking the key.
+- Guard and signer statistics match admission accounting at the exact 24-hour endpoint.
 - Freeze the canonical EIP-3009 type descriptor at runtime so a parser consumer or account adapter cannot modify the schema used to validate later requests.
 - **BREAKING (operator control):** an empty halt reason still stops spending; a resume whose audit write fails leaves the flag set. The signer rechecks halt before invoking the key and withholds an in-flight result if a halt is observed while the provider is signing (the signature remains charged). Already delivered signatures cannot be revoked.
 - SQLite pruning retains unresolved signed/disputed rows until the guard has folded them into lifetime totals. Pruning before the next payment or after a shutdown no longer forgets those signatures.
@@ -14,6 +18,10 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 - A failure before signing released the OLDEST pending payment with the same URL, payee and amount, even one that was already signed and waiting for its receipt. That signature could still be spent, yet its budget was freed. Found by the new property tests; now only an unsigned reservation is released. Also: refusal messages no longer throw on typed data whose `primaryType` is an object without a prototype.
 
 ### Added
+- Shared independent test fixtures and shared rolling-window rules within the existing policy/store module boundaries, without removing behavior assertions or changing public entry points.
+- Independent product-contract model, generated mixed histories for MemoryStore and SQLite, and randomized asynchronous provider schedules, with seed/path replay and outcome telemetry.
+- Bounded falsification of five product assumptions, with alternative model controls and a positive liveness check; see docs/SPECIFICATION-TESTING.md. Five stronger production guarantees remain open, not silently enabled.
+- Five distinct additional targeted code mutations and a separate CI specification-exploration campaign.
 - Offline Docker Compose `acceptance` service: typecheck, build, coverage floors, mock attack table and targeted mutations with no external network after image build.
 - Focused security mutation gate: eight isolated deliberate regressions must fail their named assertions; separately keep Stryker for overall module scores.
 - Signer `GET /readyz` reports 503 when halted or the stop state cannot be read, without exposing details. `/healthz` remains a liveness probe. Reject invalid request/auth bounds and reject `listen()` on bind errors.

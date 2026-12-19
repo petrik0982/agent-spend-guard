@@ -32,3 +32,12 @@ Neither a resource-server receipt nor an agent's assertions are trusted to free 
   assertion, not a market price. A signer-wide cap and cross-policy asset identity/decimals contract are a separate feature.
 - **Audit evidence:** distinguish intent, produced signature, delivered signature and chain settlement. A local HMAC chain
   with an external saved head helps detect tampering but is not externally immutable or an exactly-once delivery ledger.
+
+## Independent specification challenge
+
+See [SPECIFICATION-TESTING.md](SPECIFICATION-TESTING.md) for the separate product oracle, generated provider schedules,
+and bounded counterexamples to admission vs settlement time, aggregate wallet caps, wall-clock assumptions, the halt
+epoch and ambiguous provider outcomes. They must not be read as new guarantees. In addition to FIN-01/03/05/08, the
+oracle predicts positive admissions, so a deny-all policy cannot accidentally satisfy acceptance. FIN-01 is defined
+on a strict admission-time window and the stats endpoints now use the same boundary. Signer duplicate protection is
+opt-in and has no resource URL. Empty authorization intervals are refused before the key is called.

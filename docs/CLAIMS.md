@@ -34,3 +34,10 @@ and to run a public testnet bug bounty, not something this repository can do for
 Stryker breaks the code on purpose and counts how many breakages the tests notice. `policy.ts` 98 %, `audit.ts` 84 %,
 `money.ts` 92 %. Those are historical Stryker measurements; the latest historical guard measurement was 85.5%. The separate focused mutation gate is not a full Stryker measurement. Coverage says the tests look at the code, not that the code is right; surviving mutants are listed and explained in
 `docs/MUTATION-LEDGER.md`.
+
+## Specification-level evidence
+
+The independent test model predicts allowed **and** refused requests, budgets and key calls; generated histories and
+provider schedules exercise selected interactions. A separate finite environment model falsifies five stronger product
+hypotheses; see [SPECIFICATION-TESTING.md](SPECIFICATION-TESTING.md). No-witness results for alternative controls do
+not establish that those controls are implemented or production-safe. The testnet-only scope is unchanged.

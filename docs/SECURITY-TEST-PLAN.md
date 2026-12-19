@@ -16,7 +16,7 @@ closed. Existing behavior is retained except the explicitly documented fail-clos
 | H: transport | TLS/mTLS fixture tests, role checks | P0: enforce transport for remote production profile, TLS deployment/cert lifecycle, credential revocation and identity; SSRF belongs in deployment egress policy too |
 | I: audit | HMAC, saved head, rotation, torn-tail, fail-closed resume, write-ahead tests | P0: external durable sink/checkpoints, fault injection after DB commit/after key; single writer until concurrent audit protocol exists |
 | J: human approvals | approval timeout/error, recheck budget, sanitized prompt | P0: bind approval to immutable operation; test overlapping approvals, late/replayed approvals, cancellation |
-| K: combined vectors | generated histories, seeded fuzz, 8 targeted mutations | P1: independent state-machine oracle combining clock/HTTP/DB failures, pairwise coverage, own mock-only adaptive red team |
+| K: combined vectors | generated histories, seeded fuzz, 13 targeted mutations, independent signer oracle, provider schedules | P1: independent state-machine oracle combining clock/HTTP/DB failures, pairwise coverage, own mock-only adaptive red team |
 | L: platform/ops | node matrix CI, migrations, roles, readiness; new offline Docker acceptance | P0: owner-run Docker gates, dependency, package + independent review; P1: metrics, traces, DR, load, multi-tenant isolation; P2: external integrations and upstream RFC |
 
 ## Testing strategy
@@ -48,3 +48,12 @@ closed. Existing behavior is retained except the explicitly documented fail-clos
 
 Keep the pull requests small, pin each from its named base, and do not publish or merge any candidate before the owner
 has completed offline Docker acceptance.
+
+## Specification validation and generative exploration
+
+The independent signer contract, mixed-asset history model, provider completion scheduler and requirement
+falsification engine are implemented in `test/specification/`. See [SPECIFICATION-TESTING.md](SPECIFICATION-TESTING.md).
+This closes the initial "no independent signer oracle" gap for the bounded fixture, **not** the broader real provider,
+chain, clock or restore guarantees. The five product hypotheses have minimal abstract counterexamples; owner review
+and the P0 gates remain required. A scheduled CI campaign varies seeds and retains evidence. New production behavior
+must be designed and independently accepted, not inferred from the implementation under test.
