@@ -1,4 +1,6 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { FinancialOutbox, migrateFinancialOutbox } from "./financial-outbox.js";
+export type { FinancialBatch, FinancialEvent, FinancialReceipt, FinancialCollector } from "./financial-outbox.js";
 import { SignerLedger } from "./signer-ledger.js";
 import { prepareSql } from "./sqlite-statement.js";
 import { DAY_MS } from "./policy.js";
@@ -20,8 +22,9 @@ import type { SpendRecord } from "./types.js";
  *   2  settled totals and chain facts
  *   3  conservative ambiguous reservations
  *   4  indexed exact signer projection
+ *   5  opt-in transactional financial outbox
  */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const MIN_PRUNE_AGE_MS = 2 * DAY_MS;
 
@@ -145,6 +148,7 @@ export class SqliteStore implements SpendStore {
         this.db.exec("UPDATE spends SET state='ambiguous' WHERE state='reserved'");
       }
       if (v < 4) SignerLedger.migrate(this.db);
+      if (v < 5) migrateFinancialOutbox(this.db);
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       this.db.exec("COMMIT");
     } catch (e) {
@@ -353,6 +357,11 @@ export class SqliteStore implements SpendStore {
   setFlag(k: string, v: string | undefined) {
     if (v === undefined) this.q.flagDel.run(k);
     else this.q.flagSet.run(k, v);
+  }
+  /** Explicit operator opt-in. Once enabled, commits queue transitions until acknowledged. */
+  financialOutbox(): FinancialOutbox {
+    if (!this.durable) throw new Error("financial outbox requires a durable file");
+    return new FinancialOutbox(this.db);
   }
   close() {
     this.db.close();

@@ -46,7 +46,7 @@ What this project does **not** protect against. If one of these matters to you, 
   runs the signer, which can read both. A cut-off tail is detected only if you kept the last position
   (`audit.head`) somewhere else and pass it to `verifyFile(path, { head })`. There is no key rotation: a new key means
   a new log file. The key is not stretched or derived; use random bytes. Ship entries off the machine (`onAuditEvent`) for more.
-  The strict signer locks each append and checks the durable head; use one file per signer process. This is not an atomic database/file outbox.
+  The strict signer locks each append and checks the durable head; use one file per signer process. Schema 5 offers an opt-in transactional financial transition outbox, not atomic delivery of every semantic JSONL event. See [FINANCIAL-OUTBOX.md](FINANCIAL-OUTBOX.md).
 - **When the audit log cannot be written** (tested with injected failures and one real deleted directory): before a
   signature exists the payment is refused (`AUDIT_UNAVAILABLE`) and the reservation is given back. After a signature
   exists the spend stays counted, and the guard or signer halts (strict signer withholds the signature); it stays halted after the disk
@@ -68,7 +68,7 @@ What this project does **not** protect against. If one of these matters to you, 
   be spent); the caller sees a 3xx. A redirect that changes a POST into a GET drops the body. Not tested: HTTP/2,
   proxies, a non-Node `fetch`.
 - **SQLite store:** synchronous (a busy database blocks the event loop for up to 5 s) and it relies on `node:sqlite`,
-  which Node still marks experimental. The file carries a schema version (`PRAGMA user_version`, currently 4); a file
+  which Node still marks experimental. The file carries a schema version (`PRAGMA user_version`, currently 5); a file
   from before versions existed is upgraded in place on first open, a file from a newer version is refused. There is no
   downgrade. Records are kept until you call `SqliteStore.prune(olderThanMs)` (minimum 2 days; removes only records whose
   creation and validity both ended before the cut-off, excluding unresolved signing/ambiguous/signed/disputed rows); it is never called for you.

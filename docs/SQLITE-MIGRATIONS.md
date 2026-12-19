@@ -18,3 +18,7 @@ is refused by older binaries. There is no automatic downgrade; restore only to a
 with trusted checkpoint and complete post-checkpoint accounting, then obtain separate approval before
 resuming. For a crash during migration, leave the original bytes intact and verify before retrying;
 SQLite migration transactions are atomic but physical failures must be tested on target infrastructure.
+
+Schema 5 adds an initially inactive transactional financial outbox. A v4 backup remains readable
+by the recovery verifier; open the restored copy with the new binary to migrate it. Older software
+refuses schema 5. See [financial outbox](FINANCIAL-OUTBOX.md).

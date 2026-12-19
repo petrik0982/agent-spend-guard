@@ -112,7 +112,8 @@ function verifyProjection(db: DatabaseSync) {
 function inspect(path: string) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    if (db.prepare("PRAGMA user_version").get()?.user_version !== 4) throw new Error("backup requires schema v4");
+    const version = db.prepare("PRAGMA user_version").get()?.user_version;
+    if (version !== 4 && version !== 5) throw new Error("backup requires schema v4 or v5");
     if (
       db
         .prepare("PRAGMA integrity_check")
