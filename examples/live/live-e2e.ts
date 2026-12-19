@@ -16,15 +16,8 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAwsKmsAccount, SignerService, sha256Hex, parseTransferAuthorization, type SignerOptions } from "../../src/signer/index.js";
-import {
-  collectTestnetEvidence,
-  snapshot,
-  verifyTestnetSettlement,
-  TESTNET_CAP,
-  TESTNET_NETWORK,
-  TESTNET_USDC,
-  type Snapshot,
-} from "./testnet-proof.js";
+import { snapshot, TESTNET_CAP, TESTNET_NETWORK, TESTNET_USDC, type Snapshot } from "./testnet-proof.js";
+import { saveScenario, finishScenario, writeOnce } from "./testnet-checkpoint.js";
 import { SqliteStore } from "../../src/store-sqlite.js";
 import { awsKmsCli } from "./aws-kms-cli.js";
 import { paymentMiddleware, x402ResourceServer } from "@x402/express";
@@ -257,7 +250,25 @@ const firstTx = () => {
 };
 
 try {
-  if (qualify) beforeProof = await snapshot(pub, agentAddress, receiver as `0x${string}`, "latest");
+  if (qualify) {
+    beforeProof = await snapshot(pub, agentAddress, receiver as `0x${string}`, "latest");
+    writeOnce(
+      kmsDir!,
+      "started.json",
+      JSON.stringify({
+        candidate,
+        started,
+        payer: agentAddress,
+        receiver,
+        before: {
+          number: String(beforeProof.number),
+          hash: beforeProof.hash,
+          payerBalance: String(beforeProof.payerBalance),
+          receiverBalance: String(beforeProof.receiverBalance),
+        },
+      }) + "\n",
+    );
+  }
   const before = beforeProof?.payerBalance ?? (await balanceOf());
   console.log(`agent ${agentAddress}\nUSDC before: ${formatUnits(before, 6)}\n`);
   if (before < 10_000n) throw new Error("agent needs at least 0.01 testnet USDC (https://faucet.circle.com, Base Sepolia)");
@@ -429,33 +440,25 @@ try {
     assert.ok(kmsStore && kmsSigner && kmsDir && kmsAuditKey && guardStore && beforeProof);
     const signed = kmsStore.atomically((tx) => tx.since(0));
     const guardRows = guardStore.atomically((tx) => tx.since(0).filter((r) => r.state !== "failed"));
-    const evidence = await collectTestnetEvidence(
-      pub,
-      agentAddress,
-      receiver as `0x${string}`,
-      beforeProof,
-      signed,
-      guardRows,
-      providerCalls,
-      finalityTimeoutMs,
-    );
-    const proof = verifyTestnetSettlement(evidence);
-    assert.equal(AuditLog.verifyRotated(join(kmsDir, "signer-audit.jsonl"), { key: kmsAuditKey, head: kmsSigner.audit.head }).ok, true);
-    assert.equal(AuditLog.verifyRotated(auditPath, { key: kmsAuditKey, head: guard.audit.head }).ok, true);
+    assert.ok(candidate && kmsArn);
     kmsSigner.halt("testnet qualification complete");
-    assert.equal(AuditLog.verifyRotated(join(kmsDir, "signer-audit.jsonl"), { key: kmsAuditKey, head: kmsSigner.audit.head }).ok, true);
-    const report = {
+    guard.halt("testnet qualification complete");
+    saveScenario(kmsDir, {
       candidate,
       started,
-      finished: new Date().toISOString(),
-      finality: "finalized",
-      keyArnSha256: sha256Hex(kmsArn!),
-      ...proof,
+      keyArnSha256: sha256Hex(kmsArn),
+      payer: agentAddress,
+      receiver: receiver as `0x${string}`,
+      before: beforeProof,
+      signed,
+      guard: guardRows,
+      providerCalls,
       refusedChecks,
-      auditVerified: true,
-      halted: true,
-    };
-    writeFileSync(join(kmsDir, "qualification.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+      signerHead: kmsSigner.audit.head,
+      guardHead: guard.audit.head,
+    });
+    console.log("Scenario checkpoint written. If finality is interrupted, use npm run live:resume; never pay again.");
+    const report = await finishScenario(kmsDir, candidate, pub, finalityTimeoutMs);
     console.log(JSON.stringify(report, null, 2));
   } else {
     await new Promise((r) => setTimeout(r, 4000)); // let settlement land on-chain

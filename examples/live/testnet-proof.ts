@@ -165,13 +165,19 @@ export async function collectTestnetEvidence(
       return client.waitForTransactionReceipt({ hash: g.txHash, timeout: 120_000, retryCount: 3 });
     }),
   );
-  const deadline = Date.now() + timeoutMs;
+  const start = Date.now();
+  const deadline = start + timeoutMs;
+  const target = receipts.reduce((n, r) => (r.blockNumber > n ? r.blockNumber : n), 0n);
   let after: Snapshot;
   for (;;) {
     after = await snapshot(client, payer, receiver, "finalized");
-    if (receipts.every((r) => r.blockNumber <= after.number)) break;
+    const remaining = target > after.number ? target - after.number : 0n;
+    console.log(
+      `Finality: target=${target} finalized=${after.number} remaining=${remaining} elapsed=${Math.floor((Date.now() - start) / 1000)}s`,
+    );
+    if (remaining === 0n) break;
     requireFact(Date.now() < deadline, "finality timeout (inconclusive; never retry payments)");
-    await new Promise((resolve) => setTimeout(resolve, 12_000));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(12_000, Math.max(0, deadline - Date.now()))));
   }
   const canonical = async (number: bigint, expected: Hex) =>
     same((await client.getBlock({ blockNumber: number })).hash ?? undefined, expected);

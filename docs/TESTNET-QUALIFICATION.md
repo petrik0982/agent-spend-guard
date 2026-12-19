@@ -67,3 +67,22 @@ The private directory also holds the HMAC audit key, which must never be uploade
 A positive strict run qualifies this exact integration/candidate in the test environment. It does not qualify
 mainnet, third-party RPC honesty, real distributed deployment or separate-process mTLS/KMS. The latter remains
 a staging integration requirement. All ordinary unit tests use synthetic observations, not external calls.
+
+### Interrupted finality (P11)
+
+The live command prints the target, finalized height, remaining blocks and elapsed seconds. Height can
+advance in steps rather than continuously. The initial snapshot is retained in `started.json`.
+Only after all scenario checks pass, both controllers are halted and a keyed, non-overwritable
+`scenario-complete.json` is persisted. If interrupted after this point, keep the same candidate and directory,
+stop the original process, and run:
+
+```sh
+npm run live:resume
+```
+
+This command requires only the existing state directory and HTTPS RPC. It opens ledgers read-only,
+checks the stored scenario, audit heads and state before and after chain verification, and writes the final
+report without invoking KMS, a facilitator or a new payment. Missing or changed evidence fails closed.
+An interruption before the scenario checkpoint cannot be made into a positive qualification: reconcile
+the original rows and receipts manually. The checkpoint is local integrity evidence, not an external
+rollback anchor or protection from an operator with access to both data and its HMAC key.
