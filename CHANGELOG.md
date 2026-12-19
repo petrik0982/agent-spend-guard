@@ -5,6 +5,12 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 
 ## [Unreleased]
 
+### P8–P10 qualification follow-up
+
+- Opt-in real Base Sepolia x402/KMS qualification with finalized receipt, transfer and nonce proof, exact payer/receiver balance reconciliation, isolated 0.002 testnet USDC cap, persistent private ledgers and refusal/restart evidence. Legacy demo remains available.
+- Mixed high-cardinality million-row stress and measured anchored recovery campaigns, deterministic ambiguous provider failures, independent exact ledger census and release CI artifacts. No new runtime dependencies or schema change.
+- Exact-candidate evidence consistency gate and independent reviewer charter. Actual external execution, staging storage qualification and independent review remain release requirements.
+
 ### Mutation and KMS qualification follow-up (P6.1, P6.2, P7)
 
 - Strengthen existing signer, recovery, SQLite, transport and KMS tests against documented original survivors; preserve the independent product contracts.

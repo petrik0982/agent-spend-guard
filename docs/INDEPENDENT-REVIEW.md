@@ -28,6 +28,6 @@ findings. All tests must use authorized disposable wallets, test accounts, mocke
   Run the independent generated histories with several seeds and examine shrunk failures; add reproducible
   counterexamples and useful acceptance tests, not duplicate assertions.
 
-Deliver a finding ledger with severity, affected claims, reproducible evidence, operational effect, proposed
+Use the [P10 evidence checker and independent finding template](RELEASE-QUALIFICATION.md) to establish exact-candidate artifact consistency before review. Deliver a finding ledger with severity, affected claims, reproducible evidence, operational effect, proposed
 repair and independent retest. Identify unsupported claims explicitly. Do not declare production/mainnet readiness
 on the basis of this checklist, self-review, coverage, or mocked tests alone.

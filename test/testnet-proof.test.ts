@@ -1,6 +1,12 @@
 import { expect, it } from "vitest";
-import { TESTNET_NETWORK, TESTNET_USDC, verifyTestnetSettlement, type SettlementEvidence } from "../examples/live/testnet-proof.js";
-import type { Hex } from "viem";
+import {
+  TESTNET_NETWORK,
+  TESTNET_USDC,
+  verifyTestnetSettlement,
+  collectTestnetEvidence,
+  type SettlementEvidence,
+} from "../examples/live/testnet-proof.js";
+import { encodeEventTopics, encodeAbiParameters, parseAbi, type Hex, type Address } from "viem";
 const addr = (c: string) => `0x${c.repeat(40)}`;
 const hash = (c: string): Hex => `0x${c.repeat(64)}`;
 const payer = addr("a"),
@@ -168,4 +174,56 @@ it.each(mutations)("rejects %s without accepting the facilitator's claim", (_nam
   const evidence = fixture();
   mutate(evidence);
   expect(() => verifyTestnetSettlement(evidence)).toThrow(reason);
+});
+
+it.each([false, true])("collects only native USDC logs and pinned historical reads (wrong token: %s)", async (wrongToken) => {
+  const e = fixture();
+  const abi = parseAbi([
+    "event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)",
+    "event Transfer(address indexed from, address indexed to, uint256 value)",
+  ]);
+  const observed: bigint[] = [];
+  const client = {
+    getChainId: async () => 84532,
+    getBlock: async (arg: { blockNumber?: bigint; blockTag?: string }) => {
+      if (arg.blockTag === "finalized") return { number: e.after.number, hash: e.after.hash };
+      if (arg.blockNumber === e.before.number) return e.before;
+      if (arg.blockNumber === e.after.number) return e.after;
+      return { number: 11n, hash: e.receipts[0]!.blockHash };
+    },
+    readContract: async (arg: { functionName: string; args: string[]; blockNumber: bigint }) => {
+      observed.push(arg.blockNumber);
+      if (arg.functionName === "authorizationState") return true;
+      return arg.args[0] === payer ? e.after.payerBalance : e.after.receiverBalance;
+    },
+    waitForTransactionReceipt: async ({ hash: tx }: { hash: Hex }) => {
+      const row = e.guard.find((g) => g.txHash === tx)!;
+      return {
+        transactionHash: tx,
+        blockNumber: 11n,
+        blockHash: e.receipts[0]!.blockHash,
+        status: "success",
+        logs: [
+          {
+            address: TESTNET_USDC,
+            data: "0x",
+            topics: encodeEventTopics({
+              abi,
+              eventName: "AuthorizationUsed",
+              args: { authorizer: payer as Address, nonce: row.nonce as Hex },
+            }),
+          },
+          {
+            address: wrongToken ? addr("c") : TESTNET_USDC,
+            data: encodeAbiParameters([{ type: "uint256" }], [1000n]),
+            topics: encodeEventTopics({ abi, eventName: "Transfer", args: { from: payer as Address, to: receiver as Address } }),
+          },
+        ],
+      };
+    },
+  } as unknown as Parameters<typeof collectTestnetEvidence>[0];
+  const result = await collectTestnetEvidence(client, payer as Address, receiver as Address, e.before, e.signed, e.guard, 2, 60_000);
+  expect(observed).toEqual([16n, 16n, 16n, 16n]);
+  if (wrongToken) expect(() => verifyTestnetSettlement(result)).toThrow("exact Transfer event");
+  else expect(verifyTestnetSettlement(result).paidAtomic).toBe("2000");
 });

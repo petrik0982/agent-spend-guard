@@ -77,6 +77,8 @@ AWS CloudTrail reference: https://docs.aws.amazon.com/kms/latest/developerguide/
 
 ## Real settlement acceptance
 
+For release qualification use the stricter opt-in [P8 finalized settlement procedure](TESTNET-QUALIFICATION.md), not the legacy balance-only demo below.
+
 Fund only the isolated KMS-derived address with a small amount of testnet USDC on Base Sepolia. No mainnet funds.
 Set an explicit controlled receiver, use a trusted Base Sepolia RPC, and clear plaintext or remote key config:
 

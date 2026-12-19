@@ -112,3 +112,14 @@ keyed fsync audit, 3 ms synthetic provider delay: 85 signatures and 15 ambiguous
 p95 56.988 ms, p99 58.773 ms, 169.184 admissions/s. Exact liability and cap checks passed. On the
 same sandbox default temporary filesystem (tmpfs), 100,000-row recovery restored 100,001 rows:
 backup 3,174 ms, restore 1,161 ms, verified halted recovery 1,317 ms. These are measurements, not SLOs.
+
+
+For the separate million-row mixed run, TMPDIR was moved from the default tmpfs to the workspace's
+mounted virtual disk (not the owner's deployment storage). Node 24.24.0, 100 sampled admissions,
+100 agents, concurrency 10, fsync audit: 85 signed, 15 ambiguous, p50 241.478 ms, p95 415.196 ms,
+p99 467.966 ms, 21.181 admissions/s; RSS ~159 MiB, disk ~939 MiB. This reveals a material latency
+limit under this heavier workload; comparison with the 100k tmpfs run is not controlled. Million-row
+anchored recovery on the mounted disk: 1,000,001 rows restored, backup 41.306 s, restore 15.189 s,
+time to verified halted state 17.073 s after source deletion, backup ~729 MiB; zero missing rows at
+the pinned head, stale head refused. These measurements are not production SLOs and do not prove
+zero post-checkpoint RPO. The 1,000-sample CI and owner/staging campaign remain required.

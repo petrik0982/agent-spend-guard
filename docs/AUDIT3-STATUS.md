@@ -79,3 +79,21 @@ mock attack suite, lint, format, typecheck and build passed on Node 24.24.0. All
 were replayed separately and rejected before reaching native SQLite. See [MUTATION-LEDGER.md](MUTATION-LEDGER.md)
 for the failed report and scope of the repair. Fresh CI on the follow-up SHA, scan and real KMS qualification
 remain mandatory; do not interpret this repair as successful release acceptance or an independent audit.
+
+
+## P8–P10 integration candidate
+
+Owner confirmed P7 merged on 7311bca9dbded831888aefd72d7c0dea857a6b5b and successful prior AWS/CI acceptance;
+raw provider and CI artifacts were not independently retrieved here. P8 adds a real external qualification
+mode to the existing live SDK test, with private durable ledgers, exact sign/refuse checks, finalized receipt
+proof and a sanitized exact-commit report. P9 adds mixed high-cardinality large-scale stress and measured
+anchored recovery, plus an automatic release candidate scale workflow. P10 provides a fail-closed structural
+evidence checker for the exact candidate SHA, not an independent certification. Details and owner commands:
+[TESTNET-QUALIFICATION.md](TESTNET-QUALIFICATION.md), [AUDIT3-SCALING.md](AUDIT3-SCALING.md) and
+[RELEASE-QUALIFICATION.md](RELEASE-QUALIFICATION.md). No shipped src/ changes or new dependencies in these
+stages; all actual external runs on the integration candidate remain pending before promotion.
+
+Local integration evidence: 831 Vitest tests across 48 files, 18 Node report-gate tests, 21 extended
+specification tests (seed 20261219, 1000 runs), existing attack suite, build, typecheck, lint and formatting.
+Coverage: statements 96.09%, branches 92.58%, functions 96.87%, lines 97.51%. See the scaling document
+for measured million-row workload and recovery; these are not target-production SLO results.

@@ -141,7 +141,7 @@ export async function snapshot(client: TestnetClient, payer: Address, receiver: 
       abi,
       functionName: "balanceOf",
       args: [address],
-      blockNumber: block.number!,
+      blockNumber: block.number,
     });
   const [payerBalance, receiverBalance] = await Promise.all([balance(payer), balance(receiver)]);
   return { number: block.number, hash: block.hash, payerBalance, receiverBalance };

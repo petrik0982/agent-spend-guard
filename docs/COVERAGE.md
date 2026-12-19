@@ -1,5 +1,9 @@
 # Coverage baseline
 
+## P8–P10 candidate, 2026-12-19
+
+Local Node 24.24.0, Vitest 5.1.2: 48 files, 831 tests passed. Statements 96.09%, branches 92.58%, functions 96.87%, lines 97.51%; existing floors unchanged. The separate Node report-gate suite passed all 18 tests; the 1,000-history specification campaign passed all 21 tests. The real testnet proof tests use synthetic observations and are not live chain evidence. See [RELEASE-QUALIFICATION.md](RELEASE-QUALIFICATION.md).
+
 ## Third audit candidate, 2026-12-19
 
 Node 24.24.0, Vitest 5.1.2: 47 files, 767 tests passed. Statements 94.67%, branches 90.86%, functions 96.60%, lines 96.92%; unchanged floors. The expanded code covers new security and recovery paths and the new coverage denominator is larger than the earlier candidate. See [AUDIT3-STATUS.md](AUDIT3-STATUS.md).

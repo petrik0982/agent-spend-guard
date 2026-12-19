@@ -250,3 +250,11 @@ no exception. The gate fixture verifies the positive path with a full synthetic 
 the new module, then rejects the very same previously allowed empty-query crash. The fixture is not a
 substitute for an actual report. The prior measured floors remain unchanged. New fresh Linux/Node 22
 CI evidence on this exact commit is required for release, including the unchanged inventory and all eight gates.
+
+### P8–P10: external qualification evidence
+
+The targeted security mutation campaign passed 32/32 on Node 24.24.0. Three new deliberate proof
+weakening mutations remove finalized-block bounds, exact transfer amount, or matching authorization
+nonce; the corresponding negative proof tests reject each weakened predicate. The tests are
+synthetic observations and do not prove an external RPC or facilitator is honest. The 32/32 result
+is not a Stryker score. Fresh complete eight-group mutation evidence remains required for this SHA.

@@ -18,3 +18,8 @@ reports
 
 !tools/recovery.mjs
 !tools/recovery-drill.mjs
+!tools/mutation-summary.mjs
+!tools/mutation-summary.test.mjs
+!tools/mutation-baseline.json
+!tools/qualification-check.mjs
+!tools/qualification-check.test.mjs

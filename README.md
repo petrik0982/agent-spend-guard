@@ -226,7 +226,7 @@ docker compose run --rm live          # real Base Sepolia check (needs .env with
 
 Without Docker: Node 22.13+, `npm ci && npm test && npm run demo`.
 
-For release acceptance, see the [mutation evidence and per-module gates](docs/MUTATION-LEDGER.md),
+For release acceptance, see the [P8 real testnet procedure](docs/TESTNET-QUALIFICATION.md), [P10 candidate evidence gates](docs/RELEASE-QUALIFICATION.md), and the [mutation evidence and per-module gates](docs/MUTATION-LEDGER.md),
 [exact-image container checks](docs/CONTAINER-SECURITY.md) and [isolated AWS KMS drills](docs/AWS-KMS.md).
 A green offline test run is not a real-provider or mainnet qualification.
 

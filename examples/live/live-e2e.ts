@@ -449,6 +449,7 @@ try {
       started,
       finished: new Date().toISOString(),
       finality: "finalized",
+      keyArnSha256: sha256Hex(kmsArn!),
       ...proof,
       refusedChecks,
       auditVerified: true,

@@ -13,6 +13,30 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mutations = [
   {
+    id: "M-TESTNET-FINALITY",
+    file: "examples/live/testnet-proof.ts",
+    before: " && r.blockNumber <= e.after.number",
+    after: "",
+    test: "test/testnet-proof.test.ts",
+    expected: "rejects unfinalized receipt",
+  },
+  {
+    id: "M-TESTNET-TRANSFER",
+    file: "examples/live/testnet-proof.ts",
+    before: " && fromPayer[0]?.value === TESTNET_PAYMENT",
+    after: "",
+    test: "test/testnet-proof.test.ts",
+    expected: "rejects wrong transfer amount",
+  },
+  {
+    id: "M-TESTNET-NONCE",
+    file: "examples/live/testnet-proof.ts",
+    before: "r.used.length === 1 && same(r.used[0], nonce)",
+    after: "r.used.length === 1",
+    test: "test/testnet-proof.test.ts",
+    expected: "rejects other authorization",
+  },
+  {
     id: "M-SQLITE-EMPTY-STATEMENT",
     file: "src/sqlite-statement.ts",
     before: 'if (!sql.trim()) throw new Error("empty SQLite statement");',
