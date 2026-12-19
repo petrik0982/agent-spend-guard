@@ -192,3 +192,27 @@ loops/retry or audit history processing. Report them separately from assertion k
 No claim that 90% was achieved before a fresh full campaign. The next stage gates against the observed
 baseline and ratchets after reviewed campaigns, not by suppressing survivors. The remaining 860 survivors and
 175 no-coverage results in the original report are not 1,035 proven production defects.
+
+### P6.2: enforce a measured non-regression floor
+
+The subset replay finished with **121/127** prior survivors made observable by the named focused tests
+(6 still survived). This is not the whole 1,035-gap campaign. The included evidence has the original IDs.
+Three remaining schema helper variants overlap later field checks for ordinary JSON; investigate non-JSON direct
+API semantics. Removing the nonnegative numeric pre-check is redundant with the unsigned decimal grammar.
+Two SQLite mutants remove the explicit FULL setting (observed runtime default is FULL) or make an already-WAL
+file reapply WAL. Retain the explicit production controls; do not add meaningless assertions to inflate the score.
+
+The eight module floors are the exact observed ratios in tools/mutation-baseline.json (including killed-only
+and uncovered fractions). The gate rejects a drop in either score, increased uncovered fraction, a shrunk
+mutant inventory, missing/stale source, duplicate or unsupported statuses and unexpected runtime errors.
+The only narrowly recognized runtime errors are the two original empty flag-query SIGSEGV cases, by exact
+source span, replacement and status reason; they are still excluded from numerator and denominator and
+reported. A changed toolchain or an intentional refactor that reduces inventory needs a fresh reviewed
+baseline update, never a silent downgrade. No fixed 90% break threshold yet: 90%+ remains the product goal,
+but imposing it before a measured fresh campaign would fail known baselines without showing what changed.
+The generic Stryker threshold remains unset because the stricter per-group postprocessor is authoritative.
+The gate's fixtures test both acceptance and rejection; all eight original reports were also processed successfully.
+Release candidates and relevant PRs run the full non-incremental campaign; ordinary development branches
+can run it manually. Repository branch protection must still be configured by the owner; a workflow by itself
+cannot prevent an administrator's direct push. Store and review each artifact, bump the floor only from actual
+reviewed evidence.

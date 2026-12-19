@@ -1,0 +1,126 @@
+{
+  "sha": "d29f6ae223209c77772ef73a39673260e2515dae",
+  "runId": "50478124723",
+  "groups": {
+    "guard": {
+      "files": ["src/guard.ts"],
+      "counts": {
+        "CompileError": 383,
+        "Killed": 445,
+        "NoCoverage": 24,
+        "Survived": 97,
+        "Timeout": 3
+      },
+      "minMutantsByFile": {
+        "src/guard.ts": 952
+      }
+    },
+    "money-audit-store": {
+      "files": ["src/audit.ts", "src/money.ts", "src/store-sqlite.ts", "src/store.ts"],
+      "counts": {
+        "CompileError": 322,
+        "Killed": 514,
+        "NoCoverage": 42,
+        "RuntimeError": 2,
+        "Survived": 157,
+        "Timeout": 18
+      },
+      "minMutantsByFile": {
+        "src/audit.ts": 580,
+        "src/money.ts": 53,
+        "src/store-sqlite.ts": 253,
+        "src/store.ts": 169
+      }
+    },
+    "policy": {
+      "files": ["src/policy.ts"],
+      "counts": {
+        "CompileError": 213,
+        "Killed": 503,
+        "NoCoverage": 2,
+        "Survived": 30,
+        "Timeout": 2
+      },
+      "minMutantsByFile": {
+        "src/policy.ts": 750
+      }
+    },
+    "signer-kms-recovery": {
+      "files": ["src/signer/aws-kms.ts", "src/signer/recovery.ts"],
+      "counts": {
+        "CompileError": 121,
+        "Killed": 256,
+        "NoCoverage": 28,
+        "Survived": 165,
+        "Timeout": 1
+      },
+      "minMutantsByFile": {
+        "src/signer/aws-kms.ts": 205,
+        "src/signer/recovery.ts": 366
+      }
+    },
+    "signer-parsing": {
+      "files": [
+        "src/chain.ts",
+        "src/remote.ts",
+        "src/sanitize.ts",
+        "src/signer/config.ts",
+        "src/signer/key-source.ts",
+        "src/signer/typed-data.ts"
+      ],
+      "counts": {
+        "CompileError": 315,
+        "Killed": 363,
+        "NoCoverage": 18,
+        "Survived": 126,
+        "Timeout": 1
+      },
+      "optionalFiles": ["src/outcome.ts"],
+      "minMutantsByFile": {
+        "src/chain.ts": 113,
+        "src/remote.ts": 141,
+        "src/sanitize.ts": 18,
+        "src/signer/config.ts": 267,
+        "src/signer/key-source.ts": 33,
+        "src/signer/typed-data.ts": 251
+      }
+    },
+    "signer-projection": {
+      "files": ["src/signer-ledger.ts"],
+      "counts": {
+        "CompileError": 38,
+        "Killed": 106,
+        "NoCoverage": 8,
+        "Survived": 16
+      },
+      "minMutantsByFile": {
+        "src/signer-ledger.ts": 168
+      }
+    },
+    "signer-server": {
+      "files": ["src/signer/server.ts"],
+      "counts": {
+        "CompileError": 79,
+        "Killed": 188,
+        "NoCoverage": 11,
+        "Survived": 81,
+        "Timeout": 1
+      },
+      "minMutantsByFile": {
+        "src/signer/server.ts": 360
+      }
+    },
+    "signer-service": {
+      "files": ["src/signer/service.ts"],
+      "counts": {
+        "CompileError": 196,
+        "Killed": 417,
+        "NoCoverage": 42,
+        "Survived": 188
+      },
+      "minMutantsByFile": {
+        "src/signer/service.ts": 843
+      }
+    }
+  }
+}

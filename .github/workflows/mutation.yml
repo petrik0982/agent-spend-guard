@@ -1,14 +1,32 @@
 name: mutation
 
 # Mutation testing breaks the code on purpose and checks that a test notices (see docs/MUTATION-LEDGER.md).
-# It is slow, so it runs once a day and on demand, not on every pull request.
+# Fresh full gating on release candidates or security-relevant PRs; daily and on-demand runs remain.
 on:
+  push:
+    branches: ["petrik0982/audit3/release-*"]
+  pull_request:
+    branches: [main]
+    paths:
+      [
+        "src/**",
+        "test/**",
+        "package*.json",
+        "vitest.config.ts",
+        "stryker.config.json",
+        "tools/mutation-*",
+        ".github/workflows/mutation.yml",
+      ]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   stryker:
@@ -20,21 +38,12 @@ jobs:
       # One file group per job: a single run over all of src/ would take hours (policy.ts alone took 14 minutes on a
       # 2-core machine), and split like this a failure points at the module that has weak tests.
       matrix:
-        include:
-          - { name: policy, files: "src/policy.ts" }
-          - { name: guard, files: "src/guard.ts" }
-          - { name: money-audit-store, files: "src/money.ts,src/audit.ts,src/store.ts,src/store-sqlite.ts" }
-          - { name: signer-service, files: "src/signer/service.ts" }
-          - {
-              name: signer-parsing,
-              files: "src/signer/typed-data.ts,src/signer/config.ts,src/remote.ts,src/signer/key-source.ts,src/chain.ts,src/sanitize.ts,src/outcome.ts",
-            }
-          - { name: signer-server, files: "src/signer/server.ts" }
-          - { name: signer-projection, files: "src/signer-ledger.ts" }
-          - { name: signer-kms-recovery, files: "src/signer/aws-kms.ts,src/signer/recovery.ts" }
+        name: [policy, guard, money-audit-store, signer-service, signer-parsing, signer-server, signer-projection, signer-kms-recovery]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -42,11 +51,16 @@ jobs:
       # Stryker is installed here and not in package.json: its dependency tree carries advisories that would
       # otherwise end up in every consumer's and every container's dependency list.
       - run: npm i --no-save @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0 @stryker-mutator/typescript-checker@10.2.0
-      - run: npx stryker run --mutate "${{ matrix.files }}"
-      - name: mutation outcome counts
+      - name: fresh Stryker campaign
+        env:
+          GROUP: ${{ matrix.name }}
+        run: |
+          files=$(node tools/mutation-summary.mjs --files "$GROUP")
+          npx stryker run --mutate "$files"
+      - name: enforce baseline mutation gates
         if: always()
-        run: node tools/mutation-summary.mjs reports/mutation/mutation.json
-      - uses: actions/upload-artifact@v4
+        run: node tools/mutation-summary.mjs reports/mutation/mutation.json "${{ matrix.name }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: mutation-report-${{ matrix.name }}
