@@ -6,6 +6,7 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 ## [Unreleased]
 
 ### Added
+- Repository hygiene: `coverage/` is no longer tracked (it was, despite being ignored), a test fails if generated files, env/key files or database/audit files are ever tracked, a `secrets` workflow scans history with gitleaks (test TLS keys allow-listed).
 - Audit log durability: every entry is flushed (fsync) before `append` returns, the last line is read from the end of the file instead of the whole file, optional rotation (`auditMaxBytes`, signer config `auditMaxBytes`) with one continuous hash chain across files and `AuditLog.verifyRotated`, and `AuditLog.repairTail` for a line torn by a crash. A last line without its newline now stops the writer too. Option `fsync: false` exists for tests.
 - `chainVerifier` option and `guard.reconcile()`: ask the token contract whether a signature was spent; settle it if so, give the budget back only for "unused" after `validBefore` + grace. `viemChainVerifier` adapts a viem public client without importing viem. Nonce, payer and `validBefore` are stored with each signature.
 - A signature that nobody resolved is presumed spent after 24 h so it stays in the lifetime budget. A late receipt with a known nonce is matched for as long as its record counts.

@@ -9,3 +9,6 @@ data
 .agent.env
 .admin.env
 signer-data
+coverage
+reports
+.stryker-tmp

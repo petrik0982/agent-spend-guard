@@ -1,0 +1,8 @@
+# Secret scanning (CI job "secrets"). The only allowed "secrets" are the throw-away TLS keys used by the tests:
+# they sign nothing real, are public on purpose, and are listed here so a NEW key anywhere else still fails the build.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "throw-away test certificates and keys"
+paths = ['''test/fixtures/tls/''']
