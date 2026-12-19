@@ -4,6 +4,7 @@ export { MemoryStore, type SpendStore, type StoreReadTx, type StoreTx } from "./
 export {
   viemChainVerifier,
   finalizedChainVerifier,
+  independentFinalizedChainVerifier,
   type FinalizedContractClient,
   type ChainVerifier,
   type AuthorizationQuery,

@@ -27,3 +27,15 @@ Before deployment: choose workload SLO and storage headroom, run [scale tests](A
 [release gates](RELEASE-QUALIFICATION.md). For a programmatic KMS signer see [AWS KMS](AWS-KMS.md);
 the stock CLI does not acquire an AWS role or manage a PKI. Use a dedicated composition root with injected
 client. Do not use the test-only CLI subprocess wrapper as an unreviewed production transport.
+
+### Independent RPC reconciliation (P14)
+
+For a guard configured to refund expired unused authorizations, use
+`independentFinalizedChainVerifier(network => [providerA, providerB])` with two separately operated clients.
+Both must report the expected chain and the same hash/timestamp at the lower shared finalized height;
+both must agree on the nonce state, with canonical and finality rechecks after the read. Disagreement,
+unavailability or timeout is unknown, never a refund. An unused observation is actionable only when the
+shared finalized timestamp is strictly beyond expiry plus grace. Two endpoints on the same infrastructure
+are not independent; the verifier cannot establish provider ownership, detect coordinated false data,
+or cancel a transport already in flight. Configure transport timeouts, restricted egress and independent
+chain checks. Generated mock reorg/outage tests are not a live multi-provider qualification.

@@ -120,3 +120,94 @@ export function finalizedChainVerifier(clientFor: (network: string) => Finalized
     },
   };
 }
+
+/**
+ * Require two independently operated RPCs to agree on an identical finalized block and nonce state.
+ * Unlike majority vote, one unavailable or disagreeing provider never permits a refund.
+ * Client identity is checked, but administrative independence is an operator responsibility.
+ */
+export function independentFinalizedChainVerifier(
+  clientsFor: (network: string) => readonly [FinalizedContractClient, FinalizedContractClient] | undefined,
+  timeoutMs = 10_000,
+): ChainVerifier {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) throw new Error("RPC timeout must be 1..60000 ms");
+  type Block = Awaited<ReturnType<FinalizedContractClient["getBlock"]>>;
+  const valid = (b: Block): b is Block & { number: bigint; hash: string } =>
+    typeof b.number === "bigint" &&
+    b.number >= 0n &&
+    typeof b.timestamp === "bigint" &&
+    b.timestamp >= 0n &&
+    typeof b.hash === "string" &&
+    BYTES32.test(b.hash);
+  const same = (a: Block, b: Block) =>
+    valid(a) && valid(b) && a.number === b.number && a.timestamp === b.timestamp && a.hash.toLowerCase() === b.hash.toLowerCase();
+
+  async function check(q: AuthorizationQuery): Promise<AuthorizationStatus> {
+    if (!ADDRESS.test(q.asset) || !ADDRESS.test(q.payer) || !BYTES32.test(q.nonce)) return "unknown";
+    const pair = clientsFor(q.network);
+    if (!pair || pair.length !== 2 || pair[0] === pair[1]) return "unknown";
+    const [a, b] = pair;
+    const ids = await Promise.all([a.getChainId(), b.getChainId()]);
+    if (ids.some((id) => `eip155:${id}` !== q.network)) return "unknown";
+    const [headA, headB] = await Promise.all([a.getBlock({ blockTag: "finalized" }), b.getBlock({ blockTag: "finalized" })]);
+    if (!valid(headA) || !valid(headB)) return "unknown";
+    const number = headA.number < headB.number ? headA.number : headB.number;
+    const [blockA, blockB] = await Promise.all([a.getBlock({ blockNumber: number }), b.getBlock({ blockNumber: number })]);
+    if (
+      blockA.number !== number ||
+      !same(blockA, blockB) ||
+      (headA.number === number && !same(headA, blockA)) ||
+      (headB.number === number && !same(headB, blockB))
+    )
+      return "unknown";
+    const args = {
+      address: q.asset as `0x${string}`,
+      abi: AUTHORIZATION_STATE_ABI,
+      functionName: "authorizationState" as const,
+      args: [q.payer as `0x${string}`, q.nonce as `0x${string}`] as const,
+      blockNumber: number,
+    };
+    const [usedA, usedB] = await Promise.all([a.readContract(args), b.readContract(args)]);
+    const [againA, againB, finalA, finalB] = await Promise.all([
+      a.getBlock({ blockNumber: number }),
+      b.getBlock({ blockNumber: number }),
+      a.getBlock({ blockTag: "finalized" }),
+      b.getBlock({ blockTag: "finalized" }),
+    ]);
+    if (
+      !same(blockA, againA) ||
+      !same(blockA, againB) ||
+      !valid(finalA) ||
+      !valid(finalB) ||
+      finalA.number < number ||
+      finalB.number < number ||
+      (finalA.number === number && !same(finalA, blockA)) ||
+      (finalB.number === number && !same(finalB, blockA)) ||
+      usedA !== usedB
+    )
+      return "unknown";
+    if (usedA === true) return "used";
+    if (usedA !== false) return "unknown";
+    return q.notBefore !== undefined && Number.isSafeInteger(q.notBefore) && blockA.timestamp * 1000n > BigInt(q.notBefore)
+      ? "finalized-unused"
+      : "unused";
+  }
+
+  return {
+    async authorizationState(q) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          check(q),
+          new Promise<AuthorizationStatus>((resolve) => {
+            timer = setTimeout(() => resolve("unknown"), timeoutMs);
+          }),
+        ]);
+      } catch {
+        return "unknown";
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}
