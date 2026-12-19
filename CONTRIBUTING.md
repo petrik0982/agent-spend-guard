@@ -14,6 +14,7 @@ npm run lint
 npm run format:check     # npm run format fixes it
 npm test                 # unit and integration tests (starts a few child processes)
 npm run coverage         # same, with the coverage floor
+npm run test:security-mutations # focused security mutants, separate from Stryker score
 npm run attacks          # the 12-scenario attack table; add -- --md to regenerate docs/ATTACKS.md
 docker compose run --rm --build test        # the same tests in the project's container
 ```

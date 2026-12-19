@@ -32,6 +32,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:security-mutations": "node tools/security-mutations.mjs",
     "demo": "tsx examples/demo-agent.ts",
     "demo:server": "tsx examples/mock-x402-server.ts",
     "live": "tsx examples/live/live-e2e.ts",

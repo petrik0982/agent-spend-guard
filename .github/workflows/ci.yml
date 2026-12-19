@@ -36,6 +36,19 @@ jobs:
       - run: npm run build
       - run: npm run coverage
       - run: npm run attacks
+      - name: targeted security mutations
+        if: matrix.node == '24'
+        run: |
+          mkdir -p reports
+          npm run test:security-mutations | tee reports/security-mutations.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-evidence-node-${{ matrix.node }}
+          path: |
+            coverage/coverage-summary.json
+            reports/security-mutations.txt
+          if-no-files-found: ignore
       # docs/ATTACKS.md is generated; if the code's behaviour changed, the committed table is stale.
       - name: attack table is up to date
         run: |
