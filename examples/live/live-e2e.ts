@@ -10,10 +10,21 @@
  */
 import express from "express";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAwsKmsAccount, SignerService, sha256Hex } from "../../src/signer/index.js";
+import { createAwsKmsAccount, SignerService, sha256Hex, parseTransferAuthorization, type SignerOptions } from "../../src/signer/index.js";
+import {
+  collectTestnetEvidence,
+  snapshot,
+  verifyTestnetSettlement,
+  TESTNET_CAP,
+  TESTNET_NETWORK,
+  TESTNET_USDC,
+  type Snapshot,
+} from "./testnet-proof.js";
 import { SqliteStore } from "../../src/store-sqlite.js";
 import { awsKmsCli } from "./aws-kms-cli.js";
 import { paymentMiddleware, x402ResourceServer } from "@x402/express";
@@ -27,8 +38,10 @@ import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
 import { AuditLog, RemoteSignerError, SpendGuard, createRemoteSigner, usdc } from "../../src/index.js";
 
-const NETWORK = "eip155:84532";
-const USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+const NETWORK = TESTNET_NETWORK;
+const USDC = TESTNET_USDC;
+const qualify = process.env.ASG_TESTNET_QUALIFY === "yes";
+const started = new Date().toISOString();
 const key = process.env.AGENT_PRIVATE_KEY as `0x${string}` | undefined;
 const signerUrl = process.env.SIGNER_URL;
 const signerToken = process.env.SIGNER_TOKEN;
@@ -50,6 +63,30 @@ if (
 const receiver = process.env.RECEIVER_ADDRESS ?? "0x000000000000000000000000000000000000dEaD";
 const facilitatorUrl = process.env.FACILITATOR_URL ?? "https://x402.org/facilitator";
 const port = Number(process.env.LIVE_PORT ?? 4021);
+let candidate: string | undefined;
+const finalityTimeoutMs = Number(process.env.ASG_FINALITY_TIMEOUT_MS ?? 1_800_000);
+if (qualify) {
+  assert.ok(
+    kmsArn && /^0x[0-9a-fA-F]{40}$/.test(receiver) && !/^0x0{40}$/.test(receiver),
+    "qualification requires KMS and an explicit receiver",
+  );
+  assert.notEqual(receiver.toLowerCase(), process.env.KMS_EXPECTED_ADDRESS?.toLowerCase(), "receiver must differ from payer");
+  assert.ok(process.env.ASG_TESTNET_STATE_DIR, "set a NEW private ASG_TESTNET_STATE_DIR");
+  assert.ok(
+    new URL(process.env.RPC_URL!).protocol === "https:" && new URL(facilitatorUrl).protocol === "https:",
+    "qualification requires HTTPS endpoints",
+  );
+  assert.ok(
+    Number.isSafeInteger(finalityTimeoutMs) && finalityTimeoutMs >= 60_000 && finalityTimeoutMs <= 3_600_000,
+    "finality timeout out of bounds",
+  );
+  candidate = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  assert.equal(
+    execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).trim(),
+    "",
+    "qualify a clean tracked source tree",
+  );
+}
 
 const pub = createPublicClient({ chain: baseSepolia, transport: http(process.env.RPC_URL) });
 // Remote mode: this process holds NO key. It only has a URL and a token; the signer service holds the key.
@@ -59,10 +96,31 @@ let kmsStore: SqliteStore | undefined;
 let kmsDir: string | undefined;
 let kmsSigner: SignerService | undefined;
 let kmsAuditKey: string | undefined;
+let kmsOptions: Omit<SignerOptions, "store"> | undefined;
+let guardStore: SqliteStore | undefined;
+let providerCalls = 0;
+let firstAuth: ReturnType<typeof parseTransferAuthorization>["typedData"] | undefined;
+const refusedChecks: string[] = [];
+let beforeProof: Snapshot | undefined;
 if (kmsArn) {
   if ((await pub.getChainId()) !== 84532) throw new Error("KMS acceptance RPC is not Base Sepolia");
-  const external = await createAwsKmsAccount(awsKmsCli(), kmsArn, process.env.KMS_EXPECTED_ADDRESS as `0x${string}`);
-  kmsDir = mkdtempSync(join(tmpdir(), "asg-kms-testnet-"));
+  const client = awsKmsCli();
+  const external = await createAwsKmsAccount(
+    {
+      ...client,
+      sign: (args) => {
+        providerCalls++;
+        return client.sign(args);
+      },
+    },
+    kmsArn,
+    process.env.KMS_EXPECTED_ADDRESS as `0x${string}`,
+  );
+  if (qualify) {
+    kmsDir = process.env.ASG_TESTNET_STATE_DIR!;
+    mkdirSync(kmsDir, { mode: 0o700 }); // refuses existing run; never reset a previous ledger
+    console.log("Private qualification directory:", kmsDir);
+  } else kmsDir = mkdtempSync(join(tmpdir(), "asg-kms-testnet-"));
   kmsStore = new SqliteStore(join(kmsDir, "ledger.db"));
   const policy = {
     assets: [
@@ -72,8 +130,8 @@ if (kmsArn) {
         symbol: "USDC",
         decimals: 6,
         maxPerPayment: "1000",
-        dailyBudget: "3000",
-        totalBudget: "3000",
+        dailyBudget: qualify ? String(TESTNET_CAP) : "3000",
+        totalBudget: qualify ? String(TESTNET_CAP) : "3000",
         domainName: "USDC",
         domainVersion: "2",
       },
@@ -81,9 +139,9 @@ if (kmsArn) {
     allowedPayTo: [receiver],
   };
   kmsAuditKey = randomBytes(32).toString("hex");
-  kmsSigner = new SignerService({
+  if (qualify) writeFileSync(join(kmsDir, "audit-key"), kmsAuditKey, { mode: 0o600, flag: "wx" });
+  kmsOptions = {
     account: external,
-    store: kmsStore,
     production: true,
     keyProtection: "external",
     auditPath: join(kmsDir, "signer-audit.jsonl"),
@@ -92,7 +150,9 @@ if (kmsArn) {
     agents: { live: { tokenSha256: sha256Hex(randomBytes(32).toString("hex")), policy } },
     adminTokenSha256: sha256Hex(randomBytes(32).toString("hex")),
     providerTimeoutMs: 12_000,
-  });
+  };
+  kmsSigner = new SignerService({ ...kmsOptions, store: kmsStore });
+  if (qualify) guardStore = new SqliteStore(join(kmsDir, "guard.db"));
 }
 const agentAddress = (remote?.address ?? kmsSigner?.address ?? account?.address) as `0x${string}`;
 console.log(
@@ -113,7 +173,10 @@ const balanceOf = async () =>
 let failed = 0;
 const check = (name: string, ok: boolean, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  (" + detail + ")" : ""}`);
-  if (!ok) failed++;
+  if (!ok) {
+    if (qualify) throw new Error("qualification scenario failed: " + name);
+    failed++;
+  }
 };
 
 // ---- real resource server ---------------------------------------------------
@@ -144,7 +207,15 @@ const base = `http://127.0.0.1:${port}`;
 const signer =
   remote ??
   toClientEvmSigner(
-    kmsSigner ? { address: kmsSigner.address, signTypedData: (data) => kmsSigner.signTypedData("live", data) } : account!,
+    kmsSigner
+      ? {
+          address: kmsSigner.address,
+          signTypedData: (data) => {
+            if (qualify && !firstAuth) firstAuth = parseTransferAuthorization(data).typedData;
+            return kmsSigner!.signTypedData("live", data);
+          },
+        }
+      : account!,
     pub,
   );
 const client = new x402Client().register(NETWORK, new ExactEvmScheme(signer));
@@ -170,6 +241,7 @@ const guard = new SpendGuard({
     duplicateWindowSeconds: duplicateSeconds,
   },
   auditPath,
+  ...(guardStore && kmsAuditKey ? { store: guardStore, auditKey: kmsAuditKey } : {}),
   approver: (q) => {
     approvals.push(q.display);
     return false;
@@ -185,7 +257,8 @@ const firstTx = () => {
 };
 
 try {
-  const before = await balanceOf();
+  if (qualify) beforeProof = await snapshot(pub, agentAddress, receiver as `0x${string}`, "latest");
+  const before = beforeProof?.payerBalance ?? (await balanceOf());
   console.log(`agent ${agentAddress}\nUSDC before: ${formatUnits(before, 6)}\n`);
   if (before < 10_000n) throw new Error("agent needs at least 0.01 testnet USDC (https://faucet.circle.com, Base Sepolia)");
 
@@ -201,6 +274,48 @@ try {
     loopBlocked = /DUPLICATE/.test(String(e));
   }
   check("2. immediate identical repeat is blocked as a loop", loopBlocked);
+
+  if (qualify) {
+    assert.ok(kmsSigner && kmsStore && kmsOptions && kmsDir && firstAuth, "first actual authorization");
+    assert.equal(providerCalls, 1);
+    assert.equal(failed, 0, "first payment must settle before negative probes");
+    const auth = firstAuth;
+    const fresh = () => {
+      const now = BigInt(Math.floor(Date.now() / 1000));
+      return {
+        ...auth,
+        message: { ...auth.message, nonce: `0x${randomBytes(32).toString("hex")}`, validAfter: now - 1n, validBefore: now + 60n },
+      };
+    };
+    const refuse = async (raw: unknown, code: string) => {
+      const n = providerCalls;
+      await assert.rejects(kmsSigner!.signTypedData("live", raw), { code });
+      assert.equal(providerCalls, n, "refusal must precede KMS");
+      refusedChecks.push(code);
+    };
+    await refuse(auth, "NONCE_REUSED");
+    const wrongRecipient = fresh();
+    // The zero address is deliberately outside the allow-list; the request MUST NOT reach KMS.
+    await refuse(
+      { ...wrongRecipient, message: { ...wrongRecipient.message, to: "0x0000000000000000000000000000000000000000" } },
+      "PAYEE_NOT_ALLOWED",
+    );
+    const wrongAmount = fresh();
+    await refuse({ ...wrongAmount, message: { ...wrongAmount.message, value: 1001n } }, "OVER_PER_PAYMENT");
+    const wrongDomain = fresh();
+    await refuse({ ...wrongDomain, domain: { ...wrongDomain.domain, name: "untrusted-domain" } }, "DOMAIN_MISMATCH");
+    const expired = fresh();
+    await refuse({ ...expired, message: { ...expired.message, validBefore: expired.message.validAfter } }, "EXPIRED");
+    kmsSigner.halt("testnet restart");
+    const checkpoint = kmsSigner.audit.head;
+    kmsStore.close();
+    kmsStore = new SqliteStore(join(kmsDir, "ledger.db"));
+    kmsSigner = new SignerService({ ...kmsOptions, store: kmsStore, auditCheckpoint: checkpoint });
+    await refuse(fresh(), "HALTED");
+    kmsSigner.resume();
+    const renewed = fresh();
+    await refuse({ ...renewed, message: { ...renewed.message, nonce: auth.message.nonce } }, "NONCE_REUSED");
+  }
 
   // 3. after the window, a legitimate repeat works
   await new Promise((r) => setTimeout(r, duplicateSeconds * 1000 + 500));
@@ -219,7 +334,26 @@ try {
   // 5. hammering with 15 calls: loop control must hold the spend to a couple of payments at most
   const burst = await Promise.allSettled(Array.from({ length: 15 }, () => pay(`${base}/cheap`)));
   const burstPaid = burst.filter((x) => x.status === "fulfilled" && x.value.status === 200).length;
-  check("5. 15 rapid calls do not become 15 payments", burstPaid <= 1, `${burstPaid} paid`);
+  check("5. 15 rapid calls do not become 15 payments", burstPaid <= (qualify ? 0 : 1), `${burstPaid} paid`);
+  if (qualify) {
+    assert.ok(kmsSigner && firstAuth);
+    assert.equal(
+      burst.filter((r) => r.status === "rejected" && /DUPLICATE/.test(String(r.reason))).length,
+      15,
+      "all burst calls must be denied by the guard",
+    );
+    const n = providerCalls;
+    const now = BigInt(Math.floor(Date.now() / 1000));
+    await assert.rejects(
+      kmsSigner.signTypedData("live", {
+        ...firstAuth,
+        message: { ...firstAuth.message, nonce: `0x${randomBytes(32).toString("hex")}`, validAfter: now - 1n, validBefore: now + 60n },
+      }),
+      { code: "OVER_DAILY_BUDGET" },
+    );
+    assert.equal(providerCalls, n, "exhausted budget must not call KMS");
+    refusedChecks.push("OVER_DAILY_BUDGET");
+  }
 
   // ---- remote-signer only: what can an attacker do who has stolen the agent's token? ------
   const simToken = process.env.SIGNER_TOKEN_SIM;
@@ -290,47 +424,88 @@ try {
   }
 
   // ---- proof ---------------------------------------------------------------
-  await new Promise((r) => setTimeout(r, 4000)); // let settlement land on-chain
-  const after = await balanceOf();
-  const spentOnChain = before - after;
-  const spentByGuardBooks = settled().reduce((s, e) => s + BigInt(String(e.data.amount)), 0n);
-  console.log(
-    `\nUSDC after: ${formatUnits(after, 6)}   spent on-chain: ${formatUnits(spentOnChain, 6)}   guard's books: ${formatUnits(spentByGuardBooks, 6)}`,
-  );
-  check("6. on-chain spend equals what the guard recorded", spentOnChain === spentByGuardBooks, `${spentOnChain} vs ${spentByGuardBooks}`);
-  check("7. audit chain verifies", AuditLog.verifyFile(auditPath).ok === true);
-  if (kmsStore && kmsSigner && kmsDir && kmsAuditKey) {
-    const charged = kmsStore.atomically((tx) => tx.since(0).filter((r) => ["signing", "ambiguous", "signed", "settled"].includes(r.state)));
-    const exposure = charged.reduce((total, r) => total + BigInt(r.amount), 0n);
-    check("KMS: persisted exposure covers chain debits and respects lifetime cap", exposure >= spentOnChain && exposure <= 3000n);
-    let used = 0n;
-    for (const r of charged) {
-      if (!r.nonce) throw new Error("persisted KMS liability lacks nonce");
-      if (
-        await pub.readContract({
-          address: USDC,
-          abi: parseAbi(["function authorizationState(address authorizer, bytes32 nonce) view returns (bool)"]),
-          functionName: "authorizationState",
-          args: [agentAddress, r.nonce as `0x${string}`],
-        })
-      )
-        used += BigInt(r.amount);
-    }
-    check("KMS: on-chain authorization states agree with observed debits", used === spentOnChain);
-    check(
-      "KMS: keyed signer audit verifies against head",
-      AuditLog.verifyRotated(join(kmsDir, "signer-audit.jsonl"), { key: kmsAuditKey, head: kmsSigner.audit.head }).ok,
+  if (qualify) {
+    assert.equal(failed, 0, "scenario checks must pass before evidence collection");
+    assert.ok(kmsStore && kmsSigner && kmsDir && kmsAuditKey && guardStore && beforeProof);
+    const signed = kmsStore.atomically((tx) => tx.since(0));
+    const guardRows = guardStore.atomically((tx) => tx.since(0).filter((r) => r.state !== "failed"));
+    const evidence = await collectTestnetEvidence(
+      pub,
+      agentAddress,
+      receiver as `0x${string}`,
+      beforeProof,
+      signed,
+      guardRows,
+      providerCalls,
+      finalityTimeoutMs,
     );
+    const proof = verifyTestnetSettlement(evidence);
+    assert.equal(AuditLog.verifyRotated(join(kmsDir, "signer-audit.jsonl"), { key: kmsAuditKey, head: kmsSigner.audit.head }).ok, true);
+    assert.equal(AuditLog.verifyRotated(auditPath, { key: kmsAuditKey, head: guard.audit.head }).ok, true);
+    kmsSigner.halt("testnet qualification complete");
+    assert.equal(AuditLog.verifyRotated(join(kmsDir, "signer-audit.jsonl"), { key: kmsAuditKey, head: kmsSigner.audit.head }).ok, true);
+    const report = {
+      candidate,
+      started,
+      finished: new Date().toISOString(),
+      finality: "finalized",
+      ...proof,
+      refusedChecks,
+      auditVerified: true,
+      halted: true,
+    };
+    writeFileSync(join(kmsDir, "qualification.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    await new Promise((r) => setTimeout(r, 4000)); // let settlement land on-chain
+    const after = await balanceOf();
+    const spentOnChain = before - after;
+    const spentByGuardBooks = settled().reduce((s, e) => s + BigInt(String(e.data.amount)), 0n);
+    console.log(
+      `\nUSDC after: ${formatUnits(after, 6)}   spent on-chain: ${formatUnits(spentOnChain, 6)}   guard's books: ${formatUnits(spentByGuardBooks, 6)}`,
+    );
+    check(
+      "6. on-chain spend equals what the guard recorded",
+      spentOnChain === spentByGuardBooks,
+      `${spentOnChain} vs ${spentByGuardBooks}`,
+    );
+    check("7. audit chain verifies", AuditLog.verifyFile(auditPath).ok === true);
+    if (kmsStore && kmsSigner && kmsDir && kmsAuditKey) {
+      const charged = kmsStore.atomically((tx) =>
+        tx.since(0).filter((r) => ["signing", "ambiguous", "signed", "settled"].includes(r.state)),
+      );
+      const exposure = charged.reduce((total, r) => total + BigInt(r.amount), 0n);
+      check("KMS: persisted exposure covers chain debits and respects lifetime cap", exposure >= spentOnChain && exposure <= 3000n);
+      let used = 0n;
+      for (const r of charged) {
+        if (!r.nonce) throw new Error("persisted KMS liability lacks nonce");
+        if (
+          await pub.readContract({
+            address: USDC,
+            abi: parseAbi(["function authorizationState(address authorizer, bytes32 nonce) view returns (bool)"]),
+            functionName: "authorizationState",
+            args: [agentAddress, r.nonce as `0x${string}`],
+          })
+        )
+          used += BigInt(r.amount);
+      }
+      check("KMS: on-chain authorization states agree with observed debits", used === spentOnChain);
+      check(
+        "KMS: keyed signer audit verifies against head",
+        AuditLog.verifyRotated(join(kmsDir, "signer-audit.jsonl"), { key: kmsAuditKey, head: kmsSigner.audit.head }).ok,
+      );
+    }
   }
   console.log("\ndenied codes:", denied().join(", "));
   console.log(guard.stats());
 } catch (e) {
-  console.error("\nERROR:", e instanceof Error ? e.message : e);
+  console.error("\nERROR:", e instanceof Error ? e.message.replace(/https?:\/\/\S+/g, "[endpoint]") : "unexpected error");
   failed++;
 } finally {
   server.close();
+  guardStore?.close();
   kmsStore?.close();
-  if (kmsDir && failed === 0 && process.env.ASG_KEEP_KMS_EVIDENCE !== "yes") rmSync(kmsDir, { recursive: true, force: true });
+  if (!qualify && kmsDir && failed === 0 && process.env.ASG_KEEP_KMS_EVIDENCE !== "yes") rmSync(kmsDir, { recursive: true, force: true });
   else if (kmsDir) console.log("KMS acceptance evidence:", kmsDir);
 }
 console.log(failed === 0 ? "\nALL LIVE CHECKS PASSED" : `\n${failed} CHECK(S) FAILED`);
