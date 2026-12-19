@@ -26,7 +26,7 @@ resource server  ->  facilitator   (outside our control; may lie, loop, overchar
 
 ## Threats
 
-Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to A10, L1) unless stated.
+Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to A11, L1) unless stated.
 
 | # | Attacker and action | Control | Proof | Residual risk |
 |---|---|---|---|---|
