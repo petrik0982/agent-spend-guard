@@ -198,9 +198,21 @@ describe("independent signer product contract", () => {
   });
   it("honors explicitly configured signer duplicate windows longer than the daily window", async () => {
     await runHistory(
-      [request(1), { kind: "advance", ms: DAY }, request(2), { kind: "restart" }, { kind: "advance", ms: DAY }, request(3)],
+      [request(1), { kind: "advance", ms: DAY + 1 }, request(2), { kind: "restart" }, { kind: "advance", ms: DAY - 1 }, request(3)],
       "sqlite",
       (2 * DAY) / 1000,
+    );
+  });
+  it("charges each fractional microdollar conservatively when checking the combined limit", async () => {
+    await runHistory(
+      [
+        request(1, { asset: 1, amount: 101 }),
+        request(2, { asset: 1, amount: 350 }),
+        request(3, { amount: 3 }),
+        { kind: "advance", ms: 60_000 },
+        request(4, { amount: 1 }),
+      ],
+      "sqlite",
     );
   });
   it("does not present a stale budget at the exact end of a rolling day", async () => {

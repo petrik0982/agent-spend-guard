@@ -13,6 +13,55 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mutations = [
   {
+    id: "M-SIGNER-DUPLICATE",
+    file: "src/signer/service.ts",
+    before: "...r, url: input.url,",
+    after: "...r,",
+    test: "test/specification/signer-contract.test.ts",
+    expected: "refuses equal-amount loops",
+  },
+  {
+    id: "M-SIGNER-DUPLICATE-HORIZON",
+    file: "src/signer/service.ts",
+    before: "nowMs - Math.max(DAY_MS, pol.duplicateWindowSeconds * 1000)",
+    after: "nowMs - DAY_MS",
+    test: "test/specification/signer-contract.test.ts",
+    expected: "duplicate windows longer than the daily window",
+  },
+  {
+    id: "M-SIGNER-STATS-BOUNDARY",
+    file: "src/signer/service.ts",
+    before: "tx.since(now - DAY_MS).filter((r) => r.createdAt > now - DAY_MS)",
+    after: "tx.since(now - DAY_MS)",
+    test: "test/specification/signer-contract.test.ts",
+    expected: "does not present a stale budget",
+  },
+  {
+    id: "M-GUARD-STATS-BOUNDARY",
+    file: "src/guard.ts",
+    before: "tx.since(now - DAY_MS).filter((r) => r.createdAt > now - DAY_MS)",
+    after: "tx.since(now - DAY_MS)",
+    test: "test/specification/signer-contract.test.ts",
+    expected: "guard stats use the same strict rolling boundary",
+  },
+  {
+    id: "M-SIGNER-EMPTY-INTERVAL",
+    file: "src/signer/service.ts",
+    before: 'if (p.validAfter >= p.validBefore) throw new SignerDenied("TIMEOUT_INVALID", "authorization validity interval is empty");',
+    after: "",
+    test: "test/specification/signer-contract.test.ts",
+    expected: "mathematically empty authorization interval",
+  },
+  {
+    id: "M-GLOBAL-ROUND-DOWN",
+    file: "src/policy.ts",
+    before: "(amount + d - 1n) / d",
+    after: "amount / d",
+    test: "test/specification/signer-contract.test.ts",
+    expected: "charges each fractional microdollar",
+  },
+
+  {
     id: "M-POLICY-BOOL",
     file: "src/policy.ts",
     before: 'if (p[key] !== undefined && typeof p[key] !== "boolean")',
