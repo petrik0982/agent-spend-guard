@@ -87,7 +87,7 @@ describe("AWS KMS adapter (cryptographic fixture, not a live KMS call)", () => {
             if (fault === "wrong key") return { ...good, KeyId: "wrong" };
             if (fault === "bad DER") return { ...good, Signature: Buffer.from([0x30, 0]) };
             if (fault === "zero scalar") return { ...good, Signature: der(0n, 1n) };
-            const other = await sign({ hash: bytesToHex(args.Message), privateKey: generatePrivateKey() as Hex });
+            const other = await sign({ hash: bytesToHex(args.Message), privateKey: generatePrivateKey() });
             return { ...good, Signature: der(BigInt(other.r), BigInt(other.s)) };
           },
         },

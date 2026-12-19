@@ -142,7 +142,7 @@ const base = `http://127.0.0.1:${port}`;
 const signer =
   remote ??
   toClientEvmSigner(
-    kmsSigner ? { address: kmsSigner.address as `0x${string}`, signTypedData: (data) => kmsSigner!.signTypedData("live", data) } : account!,
+    kmsSigner ? { address: kmsSigner.address, signTypedData: (data) => kmsSigner.signTypedData("live", data) } : account!,
     pub,
   );
 const client = new x402Client().register(NETWORK, new ExactEvmScheme(signer));

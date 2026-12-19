@@ -20,8 +20,8 @@ if (process.env.ASG_KMS_TESTNET_ONLY !== "yes") {
 if (!process.env.KMS_EXPECTED_ADDRESS) throw new Error("Pin KMS_EXPECTED_ADDRESS before signing");
 const dir = mkdtempSync(join(tmpdir(), "asg-real-kms-"));
 const store = new SqliteStore(join(dir, "ledger.db"));
-const asset = `0x${randomBytes(20).toString("hex")}` as Hex; // disposable random non-token contract
-const payee = `0x${randomBytes(20).toString("hex")}` as Hex;
+const asset = `0x${randomBytes(20).toString("hex")}`; // disposable random non-token contract
+const payee = `0x${randomBytes(20).toString("hex")}`;
 let signCalls = 0,
   loseReply = false;
 const faultAccount = await createAwsKmsAccount(
