@@ -143,7 +143,11 @@ export class SqliteStore implements SpendStore {
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       this.db.exec("COMMIT");
     } catch (e) {
-      this.db.exec("ROLLBACK");
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        /* SQLite may already have rolled back on IOERR/FULL. */
+      }
       throw e;
     }
   }
@@ -201,7 +205,11 @@ export class SqliteStore implements SpendStore {
       this.db.exec("COMMIT");
       return Number(r.changes);
     } catch (e) {
-      this.db.exec("ROLLBACK");
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        /* SQLite may already have rolled back on IOERR/FULL. */
+      }
       throw e;
     }
   }
@@ -323,7 +331,11 @@ export class SqliteStore implements SpendStore {
       db.exec("COMMIT");
       return out;
     } catch (e) {
-      db.exec("ROLLBACK");
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* SQLite may already have rolled back on IOERR/FULL. */
+      }
       throw e;
     }
   }
