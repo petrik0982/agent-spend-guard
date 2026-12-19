@@ -225,8 +225,9 @@ export class SignerService {
     this.audit.append("halted", { reason, ...ctx });
   }
   resume(ctx: RequestContext & { by?: AdminRole } = {}) {
-    this.store.setFlag("halted", undefined);
+    // Do not reopen signing if the operator cannot record the resume.
     this.audit.append("resumed", { ...ctx });
+    this.store.setFlag("halted", undefined);
   }
 
   stats(agentId?: string) {
@@ -278,7 +279,7 @@ export class SignerService {
     const pol = this.policies.get(agentId);
     if (!pol) throw new SignerDenied("UNKNOWN_AGENT", "unknown agent", 401);
     const halted = this.haltedReason();
-    if (halted) throw new SignerDenied("HALTED", `signing is halted: ${halted}`);
+    if (halted !== undefined) throw new SignerDenied("HALTED", `signing is halted: ${halted}`);
 
     const p = parseTransferAuthorization(raw);
     if (p.from !== this.address.toLowerCase()) throw new SignerDenied("FROM_MISMATCH", "authorization is not from this signer's address");
@@ -352,6 +353,13 @@ export class SignerService {
       throw new SignerDenied("AUDIT_UNAVAILABLE", "the audit log cannot be written, so nothing is signed", 503);
     }
 
+    // The audit callback, stop file or another process may have halted us during the write-ahead operation.
+    const stoppedBeforeKey = this.haltedReason();
+    if (stoppedBeforeKey !== undefined) {
+      this.store.atomically((tx) => tx.update(p.nonce, { state: "failed" }));
+      throw new SignerDenied("HALTED", `signing is halted: ${stoppedBeforeKey}`);
+    }
+
     let signature: `0x${string}`;
     try {
       signature = await this.opts.account.signTypedData(p.typedData);
@@ -370,8 +378,11 @@ export class SignerService {
     }
     // The signature exists and is counted against the budget. Failing to log the confirmation must not discard it
     // (the caller would never learn what was signed), but nothing more is signed until a human has looked.
+    const stoppedDuringKey = this.haltedReason();
+    let confirmationWritten = false;
     try {
       this.audit.append("signed", detail);
+      confirmationWritten = true;
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
       this.store.setFlag("halted", `audit log unwritable (${err.message.slice(0, 120)}); resume after fixing it`);
@@ -381,6 +392,11 @@ export class SignerService {
         /* keep going */
       }
     }
+    // A provider may be asynchronous (KMS/HSM). The signature cannot be undone, but it need not leave the signer.
+    // Preserve the existing post-sign audit-failure contract: a failure in confirmation alone returns that signature
+    // and halts subsequent requests. An independently observed halt, however, withholds the in-flight signature.
+    const stopped = stoppedDuringKey ?? (confirmationWritten ? this.haltedReason() : undefined);
+    if (stopped !== undefined) throw new SignerDenied("HALTED", `signing is halted: ${stopped}`);
     return signature;
   }
 }

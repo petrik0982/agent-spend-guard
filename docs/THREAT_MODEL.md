@@ -40,7 +40,7 @@ Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to
 | 8 | Server asks for an unlisted token | asset allow-list | A7 | none known |
 | 9 | Many mid-size calls drain the budget | rolling 24 h budget, atomic reserve | A8; T2 to T5 in `guard.regressions.test.ts` | spend that looks legitimate is capped, not stopped (L1) |
 | 10 | Parallel burst races the budget check | reserve and check in one atomic section | A9; parallel-request tests; `multiprocess.test.ts` (8 processes, exact 5) | none known |
-| 11 | Operator must stop everything now | kill switch (`halt()`, stop file, admin route) | A10 | none known |
+| 11 | Operator must halt new spending | kill switch (`halt()`, stop file, admin route); signer checks before using the key and before releasing an in-flight result | A10; `operator-controls.test.ts` | already delivered authorizations are not revoked; cross-process races and a rapid halt/resume are not atomic with external key operations |
 | 12 | Stolen agent token asks the signer for a Permit | signer signs only EIP-3009 `TransferWithAuthorization` with an exact field layout | `signer.test.ts`; T8 in `signer.regressions.test.ts` | none known |
 | 13 | Stolen agent token pays itself | per-agent payee list is mandatory | `hardening.test.ts` P2 | an operator who sets `allowAnyPayee` accepts this |
 | 14 | Stolen agent token spends up to the limit | per-agent budget kept in the signer; every signature counts for 24 h | T7; `signer.test.ts` | the agent's remaining budget is lost in the worst case |

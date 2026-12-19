@@ -210,8 +210,9 @@ export class SpendGuard {
     this.audit.append("halted", { reason });
   }
   resume(): void {
-    this.store.setFlag("halted", undefined);
+    // Do not reopen spending if the operator cannot record the resume.
     this.audit.append("resumed");
+    this.store.setFlag("halted", undefined);
   }
   haltedReason(): string | undefined {
     const f = this.store.getFlag("halted");
@@ -271,7 +272,7 @@ export class SpendGuard {
 
   private decide(input: PaymentInput, approved: boolean): Decision {
     const halted = this.haltedReason();
-    if (halted) return { action: "deny", code: "HALTED", message: `spending is halted: ${halted}` };
+    if (halted !== undefined) return { action: "deny", code: "HALTED", message: `spending is halted: ${halted}` };
     const now = this.now();
     return this.store.atomically((tx) => {
       tx.presumeSpent(now - DAY_MS);
