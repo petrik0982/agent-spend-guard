@@ -72,8 +72,7 @@ What this project does **not** protect against. If one of these matters to you, 
   from before versions existed is upgraded in place on first open, a file from a newer version is refused. There is no
   downgrade. Records are kept until you call `SqliteStore.prune(olderThanMs)` (minimum 2 days; removes only records whose
   creation and validity both ended before the cut-off, excluding unresolved signing/ambiguous/signed/disputed rows); it is never called for you.
-  The guard preserves settled lifetime totals and known payees. Do not use pruning as a retention policy on a signer's database: per-agent history and nonce memory must be retained. Not tested: a file on a network drive, a database
-  with millions of rows, a power cut during migration (the step runs in one transaction, which SQLite guarantees).
+  The guard preserves settled lifetime totals and known payees. Do not use pruning as a retention policy on a signer's database: per-agent history and nonce memory must be retained. Not tested: a file on a network drive, a database beyond the measured million-row synthetic workload, a power cut during migration (the step runs in one transaction, which SQLite guarantees).
 - **No metrics endpoint**, no dry-run (shadow) mode. Signer requests have IDs in HTTP responses and relevant audit events. Liveness and readiness are distinct probes; readiness is not a write or key-provider test.
 - **Clock and crash gap:** injected time is tested, but the strict profile fences process-local clock jumps and persisted clock rollback; forward jumps across downtime, joint backup rollback and real provider reconciliation need further controls. See INVARIANTS.md.
 

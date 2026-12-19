@@ -17,3 +17,16 @@ SQLite schema 4 is one-way. Stop all signers and back up a consistent SQLite sna
 P7: direct programmatic EIP-712 unsigned integers additionally accept bigint with the same uint256 bounds
 (and preserve canonical decimal-string and safe-number validation). The JSON wire format is unchanged;
 JSON cannot encode bigint. The KMS CLI qualification remains opt-in and uses no new production dependency.
+
+## Signer and payment matrix
+
+| Integration | x402 v2 exact EIP-3009 / Base Sepolia | Other EVM chains | x402 v1, Permit2, upto, non-EVM |
+| --- | --- | --- | --- |
+| Local viem account + guard | live demo / unit coverage | policy and synthetic integration only | not qualified |
+| Remote signer + local key | unit HTTP/TLS and signer contract | synthetic; plaintext mainnet blocked by default | signer refuses unsupported shapes |
+| Programmatic AWS KMS signer | owner-reported P7/P8 real acceptance on the P10 baseline | no real-chain qualification | unsupported |
+| Other KMS/HSM injected account | interface only unless adapter separately qualified | not qualified | unsupported |
+
+The lockfile fixes the tested SDK and viem versions; a peer dependency range is not a promise of compatibility
+with every release in that range. Test new versions individually. No separate-host KMS/mTLS staging or
+mainnet acceptance has been independently established.
