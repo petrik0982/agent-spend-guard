@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:22-slim AS base
+FROM node:25-slim AS base
 WORKDIR /app
 ENV NODE_ENV=development NODE_NO_WARNINGS=1
 COPY package.json package-lock.json ./
@@ -26,13 +26,13 @@ RUN npm run build
 #  - state lives in one volume (/app/signer-data); everything else can be mounted read-only.
 # Hypothesis behind the split: the fewer things that can execute inside the container that holds the key,
 # the less an attacker who reaches it can do. Nothing here is a substitute for keeping the host itself clean.
-FROM node:22-slim AS signer-deps
+FROM node:25-slim AS signer-deps
 WORKDIR /app
 COPY runtime/package.json runtime/package-lock.json ./
 # Install precisely the standalone signer's locked runtime closure, not a pruned development tree.
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
-FROM node:22-slim AS signer
+FROM node:25-slim AS signer
 ENV NODE_ENV=production NODE_NO_WARNINGS=1
 WORKDIR /app
 COPY --from=signer-deps /app/node_modules ./node_modules
