@@ -58,3 +58,12 @@ and Base Sepolia test-only checks, perform staging recovery drills and obtain se
 trusting real funds. Do not weaken the policy or delete outstanding records to satisfy any gate.
 Migration v4 is irreversible for the old binary. Halt all writers and make a consistent, independently
 verified pre-upgrade backup. Do not run a v3 signer on a v4 database.
+
+### P6.2 workflow validation follow-up
+
+After publishing P7, the owner observed zero-duration failures of the secrets workflow. The checkout step
+contained a second `with` mapping; this was a CI configuration defect in P6.2, not evidence of a discovered
+secret. Combine the options in one mapping, preserving full-history checkout and disabled credential
+persistence. A strict CI-only YAML checker rejects duplicate mapping keys and invalid YAML across workflow
+files; the original published broken file fails, the six fixed workflow files pass. The checker is not a full
+GitHub Actions semantic validator. Fresh GitHub evidence is required at the corrected candidate SHA.

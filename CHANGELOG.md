@@ -8,7 +8,7 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 ### Mutation and KMS qualification follow-up (P6.1, P6.2, P7)
 
 - Strengthen existing signer, recovery, SQLite, transport and KMS tests against documented original survivors; preserve the independent product contracts.
-- Pin current GitHub Actions releases and enforce fresh per-module mutation score, killed-only, coverage and inventory floors based on actual owner reports.
+- Pin current GitHub Actions releases and enforce fresh per-module mutation score, killed-only, coverage and inventory floors based on actual owner reports. Correct duplicate checkout inputs in the secrets workflow and add strict workflow YAML validation in CI.
 - Fix canonical bigint handoff from SignerService to KMS without changing JSON wire syntax or uint256 bounds.
 - Extend isolated real KMS acceptance with response-loss, late-response and actual access-denied scenarios, persistent ledger and keyed audit checks. The actual AWS/CloudTrail and new CI results remain external acceptance gates.
 

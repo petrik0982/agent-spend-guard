@@ -1,6 +1,6 @@
 # Releasing
 
-1. Everything on `main` passed CI (Node 22.13 / 22 / 24, lint, CodeQL, gitleaks, packed-tarball install).
+1. Everything on `main` passed CI (Node 22.13 / 22 / 24, lint, CodeQL, gitleaks, packed-tarball install). CI also rejects duplicate keys and malformed YAML in all workflows via the CI-only PyYAML checker. It does not replace GitHub’s workflow schema validation.
 2. Owner-run offline Docker acceptance, digest-pinned signer image build, vendor signature verification, shell-free container restart smoke and current Trivy vulnerability/secret scan on the exact image and platform. See CONTAINER-SECURITY.md. Review the current evidence in COVERAGE.md, MUTATION-LEDGER.md and SPECIFICATION-TESTING.md. Record owner decisions on unresolved product assumptions. Require a fresh complete mutation.yml run for the exact release-candidate SHA, all eight postprocessed gates green. Never promote just because the Stryker process exited successfully; inspect surviving, uncovered and runtime-error inventories. Do not lower the measured per-group floors to pass a candidate.
 3. For the P7 provider qualification, execute the isolated real KMS drills and corroborate CloudTrail outcomes (AWS-KMS.md). Actual chain settlement, physical storage failure/restore and independent review remain required before real-funds use. Configure required status checks / branch protection in GitHub (owner action); confirm no stale Node 20 action warnings.
 4. `CHANGELOG.md`: move "Unreleased" under the new version and date it. BREAKING changes go first.
