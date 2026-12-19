@@ -14,6 +14,7 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 - A failure before signing released the OLDEST pending payment with the same URL, payee and amount, even one that was already signed and waiting for its receipt. That signature could still be spent, yet its budget was freed. Found by the new property tests; now only an unsigned reservation is released. Also: refusal messages no longer throw on typed data whose `primaryType` is an object without a prototype.
 
 ### Added
+- Signer `GET /readyz` reports 503 when halted or the stop state cannot be read, without exposing details. `/healthz` remains a liveness probe. Reject invalid request/auth bounds and reject `listen()` on bind errors.
 - Mutation round: `src/money.ts` 78.4 → 91.9 %, `src/audit.ts` → 84 % (see docs/MUTATION-LEDGER.md).
 - Text that a server controls (scheme, network, asset, host, URL in a 402) is cleaned before it appears in a refusal that the agent reads or in an approval prompt: control characters, ESC, bidirectional and zero-width characters and line breaks are replaced, length is bounded (`src/sanitize.ts`). Audit lines keep the raw value as JSON-escaped data.
 - Property and fuzz tests (fast-check, dev dependency): random histories with lying/missing/late receipts and clock jumps, restarts and pruning, parallel guards, kill switch; metamorphic host tests; fuzzed amount and typed-data parsers. Replay a failure with `FC_SEED`, scale with `FC_RUNS`.

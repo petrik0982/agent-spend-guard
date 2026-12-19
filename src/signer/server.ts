@@ -36,6 +36,11 @@ export interface SignerTlsOptions {
 
 const MAX_TRACKED_ADDRESSES = 10_000;
 
+function positiveBound(value: number, name: string): number {
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive safe integer`);
+  return value;
+}
+
 /**
  * Counts failed authentications per client address, in bounded memory. Only bad tokens are recorded, so a valid token is
  * never locked out. When the table is full, expired entries go first and then the oldest: an attacker with many source
@@ -44,7 +49,12 @@ const MAX_TRACKED_ADDRESSES = 10_000;
  */
 export class AuthFailureTracker {
   private readonly entries = new Map<string, { n: number; since: number }>();
-  constructor(private readonly opts: { maxFailures: number; maxAddresses: number; now: () => number; windowMs?: number }) {}
+  constructor(private readonly opts: { maxFailures: number; maxAddresses: number; now: () => number; windowMs?: number }) {
+    positiveBound(opts.maxFailures, "maxFailures");
+    // Zero capacity makes the eviction loop unable to terminate.
+    positiveBound(opts.maxAddresses, "maxAddresses");
+    positiveBound(this.windowMs, "windowMs");
+  }
   private get windowMs(): number {
     return this.opts.windowMs ?? 60_000;
   }
@@ -114,7 +124,7 @@ export function createSignerServer(
   svc: SignerService,
   opts: SignerServerOptions = {},
 ): { server: Server | TlsServer; listen(): Promise<{ url: string }>; close(): Promise<void> } {
-  const maxBody = opts.maxBodyBytes ?? 16 * 1024;
+  const maxBody = positiveBound(opts.maxBodyBytes ?? 16 * 1024, "maxBodyBytes");
   const maxFails = opts.maxAuthFailuresPerMinute ?? 10;
   const now = opts.now ?? Date.now;
   const tracker = new AuthFailureTracker({ maxFailures: maxFails, maxAddresses: opts.maxTrackedAddresses ?? MAX_TRACKED_ADDRESSES, now });
@@ -130,6 +140,17 @@ export function createSignerServer(
     try {
       const url = new URL(req.url ?? "/", "http://signer");
       if (req.method === "GET" && url.pathname === "/healthz") return send(res, 200, { ok: true });
+      if (req.method === "GET" && url.pathname === "/readyz") {
+        // Liveness is intentionally independent of maintenance. Readiness is a cheap store/stop check, not a
+        // test signature or an audit write; never leak the stop reason or backend error on this unauthenticated route.
+        let ready = false;
+        try {
+          ready = svc.haltedReason() === undefined;
+        } catch {
+          /* a broken store is not ready */
+        }
+        return send(res, ready ? 200 : 503, { ready });
+      }
 
       const m = /^Bearer ([A-Za-z0-9_-]{16,200})$/.exec(String(req.headers.authorization ?? ""));
       const token = m?.[1];
@@ -213,8 +234,10 @@ export function createSignerServer(
   return {
     server,
     listen: () =>
-      new Promise((resolve) => {
+      new Promise((resolve, reject) => {
+        server.once("error", reject);
         server.listen(opts.port ?? 0, opts.host ?? "127.0.0.1", () => {
+          server.off("error", reject);
           const a = server.address() as AddressInfo;
           resolve({
             url: `${opts.tls ? "https" : "http"}://${opts.host === "0.0.0.0" ? "127.0.0.1" : (opts.host ?? "127.0.0.1")}:${a.port}`,
