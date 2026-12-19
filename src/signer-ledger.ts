@@ -7,13 +7,14 @@ import type { PaymentInput, SpendRecord } from "./types.js";
 const HOUR = 3_600_000;
 const FOREVER = Number.MIN_SAFE_INTEGER;
 const projected = (state: string) => state === "signed" || state === "settled";
-type AmountRow = { amount: string; state: string };
+type AmountRow = { amount: string; state: string; n?: number };
 const sum = (rows: Iterable<AmountRow>) => {
   let signed = 0n,
     settled = 0n;
   for (const r of rows) {
-    if (r.state === "signed") signed += BigInt(r.amount);
-    else settled += BigInt(r.amount);
+    const amount = BigInt(r.amount) * BigInt(r.n ?? 1);
+    if (r.state === "signed") signed += amount;
+    else settled += amount;
   }
   return { signed, settled };
 };
@@ -97,12 +98,19 @@ export class SignerLedger {
       );
     const whole = totals("bucket>?", Math.max(boundary, FOREVER));
     const forever = totals("bucket=?", FOREVER);
-    const edge = sum(
+    // Read the shorter side of the partial hour; subtract excluded amounts from the exact bucket
+    // if the cutoff lies in its first half. Group identical amounts without integer SUM or lost precision.
+    const early = cutoff - boundary * HOUR < HOUR / 2;
+    const edgeRows = sum(
       this.statement(
-        "SELECT amount,state FROM spends WHERE network=? AND lower(asset)=? AND state IN ('signed','settled') AND created_at>? AND created_at<?" +
-          scope,
-      ).iterate(network, asset, cutoff, (boundary + 1) * HOUR, ...args) as Iterable<AmountRow>,
+        "SELECT amount,state,count(*) AS n FROM spends WHERE network=? AND lower(asset)=? AND state IN ('signed','settled') AND " +
+          (early ? "created_at>=? AND created_at<=?" : "created_at>? AND created_at<?") +
+          scope +
+          " GROUP BY amount,state",
+      ).iterate(network, asset, ...(early ? [boundary * HOUR, cutoff] : [cutoff, (boundary + 1) * HOUR]), ...args) as Iterable<AmountRow>,
     );
+    const bucket = early ? totals("bucket=?", boundary) : undefined;
+    const edge = bucket ? { signed: bucket.signed - edgeRows.signed, settled: bucket.settled - edgeRows.settled } : edgeRows;
     let outstanding = 0n,
       expiringDaily = 0n,
       expiringTotal = 0n;
@@ -139,10 +147,11 @@ export class SignerLedger {
           if (a.decimals <= 6) return total + toUsdMicro(this.exposure(a.network, a.asset, now, agent).daily, a.decimals);
           // Rounding UP is per payment, not per bucket: preserve exact semantics for high-precision assets.
           for (const r of this.statement(
-            "SELECT amount FROM spends WHERE network=? AND lower(asset)=? AND (state IN ('signing','ambiguous') OR (created_at>? AND (state IN ('signed','settled') OR (state IN ('reserved','disputed') AND expires_at>?))))" +
-              scope,
+            "SELECT amount,count(*) AS n FROM spends WHERE network=? AND lower(asset)=? AND (state IN ('signing','ambiguous') OR (created_at>? AND (state IN ('signed','settled') OR (state IN ('reserved','disputed') AND expires_at>?))))" +
+              scope +
+              " GROUP BY amount",
           ).iterate(a.network, a.asset, now - DAY_MS, now, ...args))
-            total += toUsdMicro(BigInt(String(r.amount)), a.decimals);
+            total += toUsdMicro(BigInt(String(r.amount)), a.decimals) * BigInt(Number(r.n));
           return total;
         }, 0n),
       lastMinute: () =>

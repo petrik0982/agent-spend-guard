@@ -105,7 +105,7 @@ describe("exact SQLite signer projection", () => {
           fc.record({
             state: fc.constantFrom(...states),
             after: fc.constantFrom(...states),
-            offset: fc.constantFrom(-DAY - 1, -DAY, -DAY + 1, -DAY + HOUR, -60_000, -1, 0, 1),
+            offset: fc.constantFrom(-DAY - 1, -DAY, -DAY + 1, -DAY + HOUR, -DAY + HOUR - 1, -DAY + HOUR / 2, -60_000, -1, 0, 1),
             amount: fc.constantFrom("1", "101", "999999999999999999999999999999"),
             host: fc.constantFrom("a", "b"),
             rollback: fc.boolean(),
@@ -128,6 +128,7 @@ describe("exact SQLite signer projection", () => {
               else change();
               check(s, NOW);
               check(s, NOW + DAY);
+              check(s, NOW + (3 * HOUR) / 4);
             });
           } finally {
             s.close();
@@ -144,6 +145,7 @@ describe("exact SQLite signer projection", () => {
       let s = new SqliteStore(path);
       s.atomically((tx) => {
         tx.insert(row("old", { state: "settled", createdAt: NOW - 3 * DAY, expiresAt: NOW - 3 * DAY + 1 }));
+        tx.insert(row("edge", { createdAt: NOW - DAY }));
         tx.insert(row("pending", { state: "ambiguous", createdAt: NOW - 3 * DAY }));
         tx.insert(row("current", { amount: "999999999999999999999999999999" }));
       });

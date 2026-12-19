@@ -4,7 +4,7 @@ The v4 SQLite migration builds a transactional read projection over retained sig
 network, asset, agent, state and hour; a lifetime bucket is also updated. Source rows remain authoritative for
 nonces, investigations, duplicate/rate decisions and recovery. Amounts use decimal text and BigInt; no SQLite
 floating-point or int64 amount summation. Whole-hour buckets accelerate rolling budgets; the strict partial-hour
-edge is read from source records. Outstanding signing/ambiguous and expiring records retain their exact semantics.
+edge is computed from source records and exact whole-bucket totals. Outstanding signing/ambiguous and expiring records retain their exact semantics.
 For USD assets with more than six decimals, per-payment rounding is retained via source-row iteration.
 The shared policy still owns refusal ordering, limits and approval decisions. Memory/custom stores use the existing
 row-based reference path. A user-controlled SQLite adapter must maintain the projection atomically with writes.
@@ -32,5 +32,33 @@ database or horizontal throughput guarantee is claimed.
 
 The source-ledger property compares arbitrary states, transition/rollback schedules, exact time boundaries,
 large BigInt amounts, per-agent and aggregate wallet metrics. Existing independently generated signer histories
-and real multiprocess tests remain unchanged. New security mutations deliberately omit outstanding exposure or
-include the excluded daily boundary.
+and real multiprocess tests remain unchanged. New security mutations deliberately omit outstanding exposure,
+include the excluded daily boundary, or shorten the SQLite duplicate window.
+
+## Expanded profiles
+
+Same 100,000-row, 100-agent, concurrency-10 SQLite setup. The boundary profile has 50,000 recent rows just after
+the cutoff; the distributed profile spreads recent timestamps over the rolling window and uses an actual local
+keyed audit file with fsync (the signatures remain mocks). The first boundary run exposed a residual scan;
+the improvement groups identical nominal amounts with exact BigInt multiplication, and reads the shorter temporal
+side of the partial hour, subtracting excluded amounts from the exact bucket where appropriate.
+
+| Profile | Samples | p50 ms | p95 ms | p99 ms | Admissions/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Boundary, before follow-up | 20 | 744.09 | 1513.47 | 1685.24 | 6.46 |
+| Boundary, after follow-up | 20 | 11.66 | 21.83 | 26.17 | 443.25 |
+| Distributed + keyed audit, after follow-up | 100 | 30.82 | 56.61 | 64.75 | 177.47 |
+
+These are separate warm runs, not a statistically controlled experiment or production SLO. Diverse amounts,
+edge rows concentrated on the chosen scan side, and high-precision USD requests can still increase latency.
+Group-by uses count, never SQLite SUM on an amount; per-payment rounding is multiplied by each group's count.
+Reproduce after building:
+
+```sh
+ASG_BENCH_ROWS=100000 ASG_BENCH_AGENTS=100 ASG_BENCH_RUNS=20 ASG_BENCH_STORES=sqlite ASG_BENCH_PROFILE=boundary node tools/benchmark.mjs
+ASG_BENCH_ROWS=100000 ASG_BENCH_AGENTS=100 ASG_BENCH_RUNS=100 ASG_BENCH_STORES=sqlite ASG_BENCH_PROFILE=distributed ASG_BENCH_AUDIT=1 node tools/benchmark.mjs
+```
+
+The multiprocess test races eight independent agent identities against a wallet with 1,000 old signed rows,
+a remaining lifetime budget of five units, and a deliberately non-binding daily wallet cap. Exactly five
+new signatures are admitted, while the original per-agent race remains in place.

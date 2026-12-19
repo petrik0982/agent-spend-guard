@@ -22,6 +22,7 @@ const dir = mkdtempSync(join(tmpdir(), "asg-real-kms-"));
 const store = new SqliteStore(join(dir, "ledger.db"));
 const asset: Hex = `0x${randomBytes(20).toString("hex")}`; // disposable random non-token contract
 const payee: Hex = `0x${randomBytes(20).toString("hex")}`;
+const deniedMode = process.env.ASG_KMS_DENIED_SIGN === "yes";
 let signCalls = 0,
   loseReply = false;
 const faultAccount = await createAwsKmsAccount(
@@ -45,8 +46,8 @@ const policy = {
       symbol: "NOT_A_TOKEN",
       decimals: 0,
       maxPerPayment: "1",
-      dailyBudget: "2",
-      totalBudget: "2",
+      dailyBudget: deniedMode ? "1" : "2",
+      totalBudget: deniedMode ? "1" : "2",
       domainName: "ASG KMS acceptance only",
       domainVersion: "1",
     },
@@ -96,24 +97,34 @@ const refuse = async (data: unknown, code: string) => {
   }
   throw new Error("expected denial " + code);
 };
+let passed = false;
 try {
   const first = auth();
-  const sig = await service.signTypedData("a", first);
-  if ((await recoverTypedDataAddress({ ...first, signature: sig })).toLowerCase() !== account.address.toLowerCase())
-    throw new Error("live signature recovery failed");
-  console.log("PASS: real KMS signature recovered (not broadcast)");
-  loseReply = true;
-  const second = auth();
-  await refuse(second, "SIGN_ERROR");
-  await refuse(second, "NONCE_REUSED");
-  await refuse(auth(), "OVER_DAILY_BUDGET");
-  if (signCalls !== 2 || service.stats().wallet?.assets[0]?.outstanding !== "1") throw new Error("unknown outcome was not retained");
-  console.log("PASS: lost real KMS response retains liability and nonce; further signing refused");
+  if (deniedMode) {
+    await refuse(first, "SIGN_ERROR");
+    await refuse(first, "NONCE_REUSED");
+    await refuse(auth(), "OVER_DAILY_BUDGET");
+    if (signCalls !== 1 || service.stats().wallet?.assets[0]?.outstanding !== "1") throw new Error("denied outcome not retained");
+    console.log("PASS: signing failure retains liability; verify IAM AccessDenied in CloudTrail");
+  } else {
+    const sig = await service.signTypedData("a", first);
+    if ((await recoverTypedDataAddress({ ...first, signature: sig })).toLowerCase() !== account.address.toLowerCase())
+      throw new Error("live signature recovery failed");
+    console.log("PASS: real KMS signature recovered (not broadcast)");
+    loseReply = true;
+    const second = auth();
+    await refuse(second, "SIGN_ERROR");
+    await refuse(second, "NONCE_REUSED");
+    await refuse(auth(), "OVER_DAILY_BUDGET");
+    if (signCalls !== 2 || service.stats().wallet?.assets[0]?.outstanding !== "1") throw new Error("unknown outcome was not retained");
+    console.log("PASS: lost real KMS response retains liability and nonce; further signing refused");
+  }
   console.log("No payments broadcast; disposable ledger:", dir);
+  passed = true;
 } catch (e) {
   console.error("KMS acceptance failed; preserve evidence directory", dir);
   throw e;
 } finally {
   store.close();
-  if (process.env.ASG_KEEP_KMS_EVIDENCE !== "yes") rmSync(dir, { recursive: true, force: true });
+  if (passed && process.env.ASG_KEEP_KMS_EVIDENCE !== "yes") rmSync(dir, { recursive: true, force: true });
 }

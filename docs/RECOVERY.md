@@ -42,7 +42,7 @@ and external evidence should an authenticated admin resume. Never start a second
 with an independent ledger. Operational deployment supplies independently authenticated storage and monitoring;
 this tool never creates, uploads, or accesses AWS keys.
 
-Acceptance evidence: complete loss of disposable source files followed by restoration; retained nonce and
+Acceptance evidence: complete loss of disposable source files (including rotated audit segments) followed by restoration; retained nonce and
 financial refusal; stale-head rejection, wrong HMAC key, truncated bytes, altered manifest, projection drift,
 destination overwrite refusal, and actual SQLite FULL from a constrained SQLite page limit. Existing SIGKILL
 provider-entry and audit tests remain. This is not a physical power-loss experiment. It does not restore missing

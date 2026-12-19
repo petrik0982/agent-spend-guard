@@ -185,13 +185,16 @@ describe("independent signer product contract", () => {
   it("refuses equal-amount loops with different nonces inside the explicitly enabled duplicate window", async () => {
     await runHistory([request(1), request(2), { kind: "advance", ms: 5_000 }, request(3)], "memory");
   });
-  it("honors explicitly configured signer duplicate windows longer than the daily window", async () => {
-    await runHistory(
-      [request(1), { kind: "advance", ms: DAY + 1 }, request(2), { kind: "restart" }, { kind: "advance", ms: DAY - 1 }, request(3)],
-      "sqlite",
-      (2 * DAY) / 1000,
-    );
-  });
+  it.each(["memory", "sqlite"] as const)(
+    "honors explicitly configured signer duplicate windows longer than the daily window (%s)",
+    async (backend) => {
+      await runHistory(
+        [request(1), { kind: "advance", ms: DAY + 1 }, request(2), { kind: "restart" }, { kind: "advance", ms: DAY - 1 }, request(3)],
+        backend,
+        (2 * DAY) / 1000,
+      );
+    },
+  );
   it("charges each fractional microdollar conservatively when checking the combined limit", async () => {
     await runHistory(
       [

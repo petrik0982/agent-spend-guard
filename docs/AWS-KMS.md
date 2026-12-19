@@ -62,3 +62,15 @@ this temporary ledger is expressly test-only. Use a persistent ledger and the ac
 The script uses the operator's trusted RPC/facilitator, not independent consensus verification.
 Offline unit tests use local cryptographic fixtures and mock failures, not AWS. Real acceptance remains pending
 until the operator executes these commands and records the results.
+
+For an actual IAM failure, prepare a second authorized test profile that can GetPublicKey for the same test key but
+cannot Sign. Keep the pin and test-only confirmation, then run:
+
+```sh
+AWS_PROFILE=your-test-readonly-profile ASG_KMS_DENIED_SIGN=yes node --import tsx examples/live/kms-smoke.ts
+```
+
+The actual Sign request must fail, and the service must retain the unknown liability and block replay or further
+admission. Verify AccessDenied for the exact request in CloudTrail: the script itself deliberately treats every
+post-invocation failure as ambiguous, so another transport error is not accepted as proof that IAM was configured correctly.
+Never change a production key or permission policy for this drill.

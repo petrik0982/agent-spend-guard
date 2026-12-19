@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, copyFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, copyFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
@@ -50,15 +50,21 @@ it("recovers a halted signer after source disk loss, refuses nonce replay and pr
   try {
     const f = fixture(dir);
     let store = new SqliteStore(f.path);
-    const signer = new SignerService({ ...f.opts, store, auditPath: f.audit });
+    const signer = new SignerService({ ...f.opts, store, auditPath: f.audit, auditMaxBytes: 4096 });
     await signer.signTypedData("a", f.input);
+    for (let i = 0; i < 12; i++) {
+      signer.halt("rotation exercise");
+      signer.resume();
+    }
     signer.halt("maintenance");
     store.close();
     const backup = join(dir, "backup"),
       restored = join(dir, "restored");
     const anchor = createSignerBackup(f.path, f.audit, backup, key);
     rmSync(f.path);
-    rmSync(f.audit); // simulate complete loss of the original volume files
+    const auditFiles = readdirSync(dir).filter((name) => name.startsWith("audit.jsonl"));
+    expect(auditFiles.length).toBeGreaterThan(1);
+    for (const name of auditFiles) rmSync(join(dir, name)); // simulate loss of active and rotated audit files
     restoreSignerBackup(backup, restored, anchor, anchor.head, key);
     store = new SqliteStore(join(restored, "ledger.db"));
     try {

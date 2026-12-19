@@ -20,7 +20,17 @@ const concurrency = bound("ASG_BENCH_CONCURRENCY", 10, 100);
 const runs = bound("ASG_BENCH_RUNS", 100, 10_000);
 const storeKinds = (process.env.ASG_BENCH_STORES ?? "memory,sqlite").split(",");
 if (storeKinds.some((s) => s !== "memory" && s !== "sqlite")) throw new Error("ASG_BENCH_STORES must contain only memory,sqlite");
+const profile = process.env.ASG_BENCH_PROFILE ?? "baseline";
+if (!["baseline", "distributed", "boundary"].includes(profile)) throw new Error("invalid ASG_BENCH_PROFILE");
+const audit = process.env.ASG_BENCH_AUDIT === "1";
 const now = 1_800_000_000_000;
+const day = 86_400_000;
+function timestamp(i) {
+  if (profile === "baseline") return now - (i % 2 ? day * 2 : 120_000);
+  if (i % 2) return now - day * 2 - ((i * 7919) % (day * 180));
+  if (profile === "boundary") return now - day + 1;
+  return now - 120_000 - ((i * 7919) % (day - 120_000));
+}
 const addr = (ch) => "0x" + ch.repeat(40);
 const payer = addr("1");
 const payee = addr("2");
@@ -79,7 +89,7 @@ for (const kind of storeKinds) {
     for (let base = 0; base < rows; base += 1000)
       store.atomically((tx) => {
         for (let i = base; i < Math.min(base + 1000, rows); i++) {
-          const createdAt = now - (i % 2 ? 86_400_000 * 2 : 120_000);
+          const createdAt = timestamp(i);
           tx.insert({
             id: nonce(i),
             createdAt,
@@ -108,6 +118,7 @@ for (const kind of storeKinds) {
         Array.from({ length: agents }, (_, i) => ["a" + i, { tokenSha256: sha256Hex("benchmark-agent-" + i), policy }]),
       ),
       walletPolicy: policy,
+      ...(audit ? { auditPath: join(dir, "audit.jsonl"), auditKey: "benchmark-only".repeat(3) } : {}),
     });
     const startMs = performance.now() - serviceStart;
     const timings = [];
@@ -151,6 +162,8 @@ for (const kind of storeKinds) {
         arch: arch(),
         logicalCpus: cpus().length,
         historyRows: rows,
+        profile,
+        audit,
         agents,
         concurrency,
         samples: timings.length,

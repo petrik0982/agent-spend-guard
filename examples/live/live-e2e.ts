@@ -58,6 +58,7 @@ const account = key ? privateKeyToAccount(key) : undefined;
 let kmsStore: SqliteStore | undefined;
 let kmsDir: string | undefined;
 let kmsSigner: SignerService | undefined;
+let kmsAuditKey: string | undefined;
 if (kmsArn) {
   if ((await pub.getChainId()) !== 84532) throw new Error("KMS acceptance RPC is not Base Sepolia");
   const external = await createAwsKmsAccount(awsKmsCli(), kmsArn, process.env.KMS_EXPECTED_ADDRESS as `0x${string}`);
@@ -79,13 +80,14 @@ if (kmsArn) {
     ],
     allowedPayTo: [receiver],
   };
+  kmsAuditKey = randomBytes(32).toString("hex");
   kmsSigner = new SignerService({
     account: external,
     store: kmsStore,
     production: true,
     keyProtection: "external",
     auditPath: join(kmsDir, "signer-audit.jsonl"),
-    auditKey: randomBytes(32).toString("hex"),
+    auditKey: kmsAuditKey,
     walletPolicy: policy,
     agents: { live: { tokenSha256: sha256Hex(randomBytes(32).toString("hex")), policy } },
     adminTokenSha256: sha256Hex(randomBytes(32).toString("hex")),
@@ -148,6 +150,7 @@ const signer =
 const client = new x402Client().register(NETWORK, new ExactEvmScheme(signer));
 const approvals: string[] = [];
 const auditPath = kmsDir ? join(kmsDir, "guard-audit.jsonl") : "./data/live-audit.jsonl";
+const duplicateSeconds = kmsSigner ? 30 : 3;
 const guard = new SpendGuard({
   policy: {
     assets: [
@@ -164,7 +167,7 @@ const guard = new SpendGuard({
     allowInsecureLocalhost: true,
     allowedHosts: ["127.0.0.1"],
     allowedPayTo: [receiver],
-    duplicateWindowSeconds: 3,
+    duplicateWindowSeconds: duplicateSeconds,
   },
   auditPath,
   approver: (q) => {
@@ -200,7 +203,7 @@ try {
   check("2. immediate identical repeat is blocked as a loop", loopBlocked);
 
   // 3. after the window, a legitimate repeat works
-  await new Promise((r) => setTimeout(r, 3500));
+  await new Promise((r) => setTimeout(r, duplicateSeconds * 1000 + 500));
   const r3 = await pay(`${base}/cheap`);
   check("3. same call after the window is allowed", r3.status === 200 && settled().length === 2);
 
@@ -296,6 +299,29 @@ try {
   );
   check("6. on-chain spend equals what the guard recorded", spentOnChain === spentByGuardBooks, `${spentOnChain} vs ${spentByGuardBooks}`);
   check("7. audit chain verifies", AuditLog.verifyFile(auditPath).ok === true);
+  if (kmsStore && kmsSigner && kmsDir && kmsAuditKey) {
+    const charged = kmsStore.atomically((tx) => tx.since(0).filter((r) => ["signing", "ambiguous", "signed", "settled"].includes(r.state)));
+    const exposure = charged.reduce((total, r) => total + BigInt(r.amount), 0n);
+    check("KMS: persisted exposure covers chain debits and respects lifetime cap", exposure >= spentOnChain && exposure <= 3000n);
+    let used = 0n;
+    for (const r of charged) {
+      if (!r.nonce) throw new Error("persisted KMS liability lacks nonce");
+      if (
+        await pub.readContract({
+          address: USDC,
+          abi: parseAbi(["function authorizationState(address authorizer, bytes32 nonce) view returns (bool)"]),
+          functionName: "authorizationState",
+          args: [agentAddress, r.nonce as `0x${string}`],
+        })
+      )
+        used += BigInt(r.amount);
+    }
+    check("KMS: on-chain authorization states agree with observed debits", used === spentOnChain);
+    check(
+      "KMS: keyed signer audit verifies against head",
+      AuditLog.verifyRotated(join(kmsDir, "signer-audit.jsonl"), { key: kmsAuditKey, head: kmsSigner.audit.head }).ok,
+    );
+  }
   console.log("\ndenied codes:", denied().join(", "));
   console.log(guard.stats());
 } catch (e) {

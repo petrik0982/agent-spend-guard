@@ -15,29 +15,33 @@ import { BASE_SEPOLIA, PAY_TO, USDC_BASE_SEPOLIA } from "../../examples/mock-x40
 
 const [dbPath, attemptsArg, startAtArg] = process.argv.slice(2) as [string, string, string];
 const account = privateKeyToAccount(process.env.WORKER_KEY as `0x${string}`);
+const agentId = process.env.WORKER_AGENT ?? "a";
+const asset = {
+  network: BASE_SEPOLIA,
+  asset: USDC_BASE_SEPOLIA,
+  symbol: "USDC",
+  decimals: 6,
+  maxPerPayment: "1000000",
+  dailyBudget: "5000000",
+};
+const lifetime = process.env.WORKER_WALLET_LIFETIME;
 const svc = new SignerService({
   account,
   adminTokenSha256: sha256Hex("admin-token-" + "x".repeat(24)),
   store: new SqliteStore(dbPath),
   agents: {
-    a: {
+    [agentId]: {
       tokenSha256: sha256Hex("t".repeat(30)),
       policy: {
-        assets: [
-          {
-            network: BASE_SEPOLIA,
-            asset: USDC_BASE_SEPOLIA,
-            symbol: "USDC",
-            decimals: 6,
-            maxPerPayment: "1000000",
-            dailyBudget: "5000000",
-          },
-        ],
+        assets: [asset],
         allowedPayTo: [PAY_TO],
         maxPaymentsPerMinute: 10_000,
       },
     },
   },
+  ...(lifetime
+    ? { walletPolicy: { assets: [{ ...asset, dailyBudget: "100000000", totalBudget: lifetime }], maxPaymentsPerMinute: 10000 } }
+    : {}),
 });
 
 const typedData = () => {
@@ -70,7 +74,7 @@ let granted = 0,
 const errorSamples: string[] = [];
 for (let i = 0; i < Number(attemptsArg); i++) {
   try {
-    await svc.signTypedData("a", typedData());
+    await svc.signTypedData(agentId, typedData());
     granted++;
   } catch (e) {
     if (e instanceof SignerDenied) refused++;

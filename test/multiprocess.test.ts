@@ -14,7 +14,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { generatePrivateKey } from "viem/accounts";
+import { BASE_SEPOLIA, PAY_TO, USDC_BASE_SEPOLIA } from "../examples/mock-x402-server.js";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -28,12 +29,12 @@ interface Report {
   errorSamples: string[];
 }
 
-function worker(db: string, attempts: number, startAt: number, key: string): Promise<Report> {
+function worker(db: string, attempts: number, startAt: number, key: string, extra: Record<string, string> = {}): Promise<Report> {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
       ["--import", "tsx", join(process.cwd(), "test/support/spend-worker.ts"), db, String(attempts), String(startAt)],
-      { env: { ...process.env, WORKER_KEY: key, NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "pipe"] },
+      { env: { ...process.env, WORKER_KEY: key, ...extra, NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "pipe"] },
     );
     let out = "",
       err = "";
@@ -47,22 +48,55 @@ function worker(db: string, attempts: number, startAt: number, key: string): Pro
 }
 
 describe("T6: several processes share one budget", () => {
-  it("8 processes racing for a 5-signature budget get exactly 5", async () => {
-    const d = mkdtempSync(join(tmpdir(), "mp-"));
-    dirs.push(d);
-    const db = join(d, "shared.db");
-    const key = generatePrivateKey();
-    // Create the schema once before the race, so the race is about spending and not about CREATE TABLE.
-    const { SqliteStore } = await import("../src/store-sqlite.js");
-    new SqliteStore(db).close();
-    const startAt = Date.now() + 2500; // generous: each worker needs about a second to load its modules
-    const reports = await Promise.all(Array.from({ length: 8 }, () => worker(db, 30, startAt, key)));
-    const sum = (k: "granted" | "refused" | "errors") => reports.reduce((s, r) => s + r[k], 0);
-    expect(reports.flatMap((r) => r.errorSamples)).toEqual([]);
-    expect(sum("errors")).toBe(0);
-    expect(sum("granted")).toBe(5);
-    expect(sum("refused")).toBe(8 * 30 - 5);
-  }, 60_000);
+  it.each([false, true])(
+    "8 processes racing for a 5-signature budget get exactly 5 (wallet lifetime with older history: %s)",
+    async (wallet) => {
+      const d = mkdtempSync(join(tmpdir(), "mp-"));
+      dirs.push(d);
+      const db = join(d, "shared.db");
+      const key = generatePrivateKey();
+      // Create the schema once before the race, so the race is about spending and not about CREATE TABLE.
+      const { SqliteStore } = await import("../src/store-sqlite.js");
+      const store = new SqliteStore(db);
+      if (wallet) {
+        const payer = privateKeyToAccount(key).address.toLowerCase();
+        const createdAt = Date.now() - 2 * 86_400_000;
+        store.atomically((tx) => {
+          for (let i = 0; i < 1000; i++) {
+            const nonce = "0x" + i.toString(16).padStart(64, "0");
+            tx.insert({
+              id: nonce,
+              nonce,
+              payer,
+              createdAt,
+              expiresAt: createdAt + 60_000,
+              state: "signed",
+              network: BASE_SEPOLIA,
+              asset: USDC_BASE_SEPOLIA.toLowerCase(),
+              amount: "1000000",
+              payTo: PAY_TO.toLowerCase(),
+              scheme: "exact",
+              host: "old",
+              url: "agent:old",
+            });
+          }
+        });
+      }
+      store.close();
+      const startAt = Date.now() + 2500; // generous: each worker needs about a second to load its modules
+      const reports = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          worker(db, 30, startAt, key, wallet ? { WORKER_AGENT: "agent-" + i, WORKER_WALLET_LIFETIME: "1005000000" } : {}),
+        ),
+      );
+      const sum = (k: "granted" | "refused" | "errors") => reports.reduce((s, r) => s + r[k], 0);
+      expect(reports.flatMap((r) => r.errorSamples)).toEqual([]);
+      expect(sum("errors")).toBe(0);
+      expect(sum("granted")).toBe(5);
+      expect(sum("refused")).toBe(8 * 30 - 5);
+    },
+    60_000,
+  );
 });
 
 /**
