@@ -46,7 +46,7 @@ jobs:
       - name: mutation outcome counts
         if: always()
         run: node tools/mutation-summary.mjs reports/mutation/mutation.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: mutation-report-${{ matrix.name }}

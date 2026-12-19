@@ -52,7 +52,7 @@ jobs:
       - name: Scanner and database version
         if: always()
         run: /tmp/trivy --version > reports/trivy-version.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: signer-container-security-evidence
