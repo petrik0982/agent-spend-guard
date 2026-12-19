@@ -1,6 +1,6 @@
 export { SpendGuard, type GuardOptions } from "./guard.js";
 export { AuditLog, AuditWriteError, type VerifyOptions, type VerifyResult } from "./audit.js";
-export { MemoryStore, type SpendStore, type StoreTx } from "./store.js";
+export { MemoryStore, type SpendStore, type StoreReadTx, type StoreTx } from "./store.js";
 export {
   viemChainVerifier,
   finalizedChainVerifier,

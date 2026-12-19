@@ -34,6 +34,30 @@ if (cmd === "keygen") {
 } else if (cmd === "token") {
   const token = randomBytes(32).toString("base64url");
   console.log(`token (give to the agent, shown once): ${token}\ntokenSha256 (put in the signer config):  ${sha256Hex(token)}`);
+} else if (cmd === "check-config") {
+  const cfgPath = arg("config") ?? "signer.config.json";
+  try {
+    const cfg = parseSignerConfig(JSON.parse(readFileSync(cfgPath, "utf8")), {
+      ephemeral: rest.includes("--ephemeral"),
+      stdoutAudit: rest.includes("--stdout-audit"),
+    });
+    // Validate the actual library policy path without opening a DB, touching secrets, or signing.
+    new SignerService({
+      account: { address: `0x${"0".repeat(40)}`, signTypedData: () => Promise.reject(new Error("dry run cannot sign")) },
+      agents: cfg.agents,
+      adminTokenSha256: cfg.adminTokenSha256,
+      ...(cfg.walletPolicy ? { walletPolicy: cfg.walletPolicy } : {}),
+      ...(cfg.haltTokenSha256 ? { haltTokenSha256: cfg.haltTokenSha256 } : {}),
+      ...(cfg.statsTokenSha256 ? { statsTokenSha256: cfg.statsTokenSha256 } : {}),
+      keyProtection: "plaintext",
+      acknowledgePlaintextKeyOnMainnet:
+        cfg.acknowledgePlaintextKeyOnMainnet === true || rest.includes("--i-accept-plaintext-key-on-mainnet"),
+    });
+    console.log("configuration and policies valid (no key, database, TLS or network opened)");
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 } else if (cmd === "serve") {
   const cfgPath = arg("config") ?? "signer.config.json";
   let cfg: ReturnType<typeof parseSignerConfig>;

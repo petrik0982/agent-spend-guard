@@ -26,22 +26,30 @@ export interface StoreTx {
   isKnownPayee(payTo: string): boolean;
 }
 
+export type StoreReadTx = Pick<StoreTx, "get" | "since" | "outstanding" | "settledTotal" | "isKnownPayee">;
+
 export interface SpendStore {
+  /** An adapter may declare durable crash-safe transactions. Memory stores must not. */
+  readonly durable?: boolean;
   /** Run `fn` as one atomic unit: no other writer may interleave between its reads and writes. */
   atomically<T>(fn: (tx: StoreTx) => T): T;
+  /** Optional non-blocking read snapshot (no write reservation). */
+  snapshot?<T>(fn: (tx: StoreReadTx) => T): T;
   getFlag(key: string): string | undefined;
   setFlag(key: string, value: string | undefined): void;
   close?(): void;
 }
 
 /** Dashboard reads keep store transaction semantics centralized without changing inclusive queries elsewhere. */
-export function decisionRecords(tx: StoreTx, since: number): SpendRecord[] {
+export function decisionRecords(tx: StoreReadTx, since: number): SpendRecord[] {
   const recent = tx.since(since);
   const ids = new Set(recent.map((r) => r.id));
   return recent.concat((tx.outstanding?.() ?? tx.since(0).filter(isOutstanding)).filter((r) => !ids.has(r.id)));
 }
-export const currentDailyRecords = (store: SpendStore, now: number) =>
-  store.atomically((tx) => decisionRecords(tx, now - DAY_MS).filter((r) => inRollingDay(r.createdAt, now) || isOutstanding(r)));
+export const currentDailyRecords = (store: SpendStore, now: number) => {
+  const read = (tx: StoreReadTx) => decisionRecords(tx, now - DAY_MS).filter((r) => inRollingDay(r.createdAt, now) || isOutstanding(r));
+  return store.snapshot ? store.snapshot(read) : store.atomically(read);
+};
 
 /** A transaction is synchronous and its handle is only valid inside the callback. */
 export function runStoreTransaction<T>(fn: (tx: StoreTx) => T, tx: StoreTx): T {

@@ -32,6 +32,9 @@ export interface AssetRule {
   asset: string;
   symbol: string;
   decimals: number;
+  /** Expected EIP-712 token domain (both fields required together when set). */
+  domainName?: string;
+  domainVersion?: string;
   /** Hard cap for one payment, atomic units. */
   maxPerPayment: string;
   /** Rolling 24h budget, atomic units. */

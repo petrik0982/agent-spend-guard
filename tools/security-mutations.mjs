@@ -13,6 +13,30 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mutations = [
   {
+    id: "M-PRODUCTION-MTLS",
+    file: "src/signer/server.ts",
+    before: 'if (svc.production && !opts.tls?.clientCa) throw new Error("production signer requires mutual TLS");',
+    after: "",
+    test: "test/production-profile.test.ts",
+    expected: "requires an external provider",
+  },
+  {
+    id: "M-CLOCK-ELAPSED",
+    file: "src/signer/service.ts",
+    before: "Math.abs(nowMs - this.wallStart - elapsed) > skewLimit",
+    after: "false",
+    test: "test/production-profile.test.ts",
+    expected: "rejects clock jumps",
+  },
+  {
+    id: "M-QUOTA",
+    file: "src/signer/service.ts",
+    before: ">= maxOutstanding",
+    after: "> maxOutstanding",
+    test: "test/production-profile.test.ts",
+    expected: "retains unknown provider outcomes",
+  },
+  {
     id: "M-AUDIT-EXACT-HEAD",
     file: "src/audit.ts",
     before: "headSeen = at.hash === opts.head.hash;",
@@ -129,8 +153,8 @@ const mutations = [
   {
     id: "M-HALT-EMPTY",
     file: "src/signer/service.ts",
-    before: 'if (halted !== undefined) throw new SignerDenied("HALTED",',
-    after: 'if (halted) throw new SignerDenied("HALTED",',
+    before: "if (f !== undefined) return f;",
+    after: "if (f) return f;",
     test: "test/operator-controls.test.ts",
     expected: "an empty halt reason",
   },
@@ -138,8 +162,8 @@ const mutations = [
     id: "M-RESUME-ORDER",
     file: "src/signer/service.ts",
     before:
-      'const epoch = this.epoch();\n    this.audit.append("resumed", { ...ctx });\n    this.store.atomically(() => {\n      if (this.epoch() === epoch) this.store.setFlag("halted", undefined);\n    });',
-    after: 'this.store.setFlag("halted", undefined);\n    this.audit.append("resumed", { ...ctx });',
+      'const epoch = this.epoch();\n    this.appendAudit("resumed", { ...ctx });\n    this.store.atomically(() => {\n      if (this.epoch() === epoch) this.store.setFlag("halted", undefined);\n    });',
+    after: 'this.store.setFlag("halted", undefined);\n    this.appendAudit("resumed", { ...ctx });',
     test: "test/operator-controls.test.ts",
     expected: "failed resume audit leaves signer halted",
   },

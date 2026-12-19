@@ -106,6 +106,26 @@ describe("new audit fixed witnesses", () => {
     await expect(first).resolves.toHaveProperty("payload.signature");
     expect(store.atomically((tx) => tx.since(0))).toMatchObject([{ state: "signed", amount: "1000000", nonce: expect.any(String) }]);
   });
+  it("approval is tied to immutable requirements, not a mutable request object", async () => {
+    const store = new MemoryStore();
+    const mutable = { ...req, amount: String(req.amount) };
+    const guard = new SpendGuard({
+      store,
+      policy: policy({ requireResourceHostMatch: false }, { approvalAbove: "1" }),
+      allowAnyHost: true,
+      allowAnyPayee: true,
+      approver: () => {
+        mutable.amount = "9000000";
+        return true;
+      },
+    });
+    const h = captureGuardHooks(guard);
+    await expect(h.before!({ paymentRequired: required, selectedRequirements: mutable } as never)).resolves.toMatchObject({
+      abort: true,
+      reason: expect.stringContaining("REQUIREMENTS_CHANGED"),
+    });
+    expect(store.atomically((tx) => tx.since(0))).toEqual([]);
+  });
   it("ASG-07/08: false-like opt-outs are invalid; reservation callback can halt before key", async () => {
     expect(() => new SpendGuard({ policy: policy(), allowAnyHost: "false" as never, allowAnyPayee: true })).toThrow(/allowAnyHost/);
     const store = new MemoryStore();

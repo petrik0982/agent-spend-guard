@@ -1,0 +1,13 @@
+{
+  "name": "agent-spend-guard-signer-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal dependency closure for the standalone signer image; separate from the library's development dependencies.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "viem": "2.58.14"
+  }
+}

@@ -11,7 +11,7 @@ What this project does **not** protect against. If one of these matters to you, 
 - **Mock-based attack suite.** `npm run attacks` plays hostile behaviour against a server we wrote. It shows what the
   guard does in those scenarios, not that no other attack exists.
 - **Coverage and mutation score** are published in `docs/COVERAGE.md` and `docs/MUTATION-LEDGER.md`; the mutation
-  scores are historical module-specific measurements, not a score of every new commit. The focused eight-mutant gate is separate.
+  scores are historical module-specific measurements, not a score of every new commit. The focused targeted-mutant gate is separate.
 
 ## By design
 
@@ -20,14 +20,13 @@ What this project does **not** protect against. If one of these matters to you, 
 - **Budgets are in token units, not dollars.** There is no price oracle; use stablecoins. Each asset has its own
   budget, so three assets can spend three budgets.
 - **Audit durability is tested against kill -9, not against power loss.** Entries are fsynced, but whether the disk really persists them is up to the hardware and file system. Rotation does not archive or delete old files; do that yourself, and keep a recent `head` somewhere else.
-- **We cannot see the chain.** A signed authorization may be settled any time before it expires, so the signer counts every
-  signature as spent for 24 h and the guard counts an unconfirmed payment for 24 h too. This can
+- **We cannot see the chain.** A signed authorization may be settled any time before it expires, so the signer counts completed signatures in the rolling admission window; unresolved signing/ambiguous obligations remain charged until safely resolved. This can
   under-use the budget. This accounting assumes reliable time, storage, and the supported signer/hook lifecycle.
 - **We read the chain only if you give the guard a `chainVerifier`.** The receipt is written by the resource server, which
   holds the signed authorization and can submit it itself, so the guard ignores what it says about the amount or the outcome:
   an unconfirmed signature counts in full for 24 h, like every signature in the signer. With a verifier, `guard.reconcile()`
-  asks the token contract (`authorizationState`) and either settles the record (used) or gives the budget back (unused, and
-  only after `validBefore` plus a grace period). An RPC that fails or lags answers "unknown", which releases nothing. A
+  asks the token contract (`authorizationState`) and either settles the record (used) or gives the budget back only upon a
+  trusted finalized-unused observation strictly after `validBefore` plus a grace period. An RPC that fails or lags answers "unknown", which releases nothing. A
   signature nobody resolved after 24 h is presumed spent and stays in the lifetime totals. The verifier is only as honest as your RPC node.
 
 ## Not built yet
@@ -49,10 +48,10 @@ What this project does **not** protect against. If one of these matters to you, 
   runs the signer, which can read both. A cut-off tail is detected only if you kept the last position
   (`audit.head`) somewhere else and pass it to `verifyFile(path, { head })`. There is no key rotation: a new key means
   a new log file. The key is not stretched or derived; use random bytes. Ship entries off the machine (`onAuditEvent`) for more.
-  Concurrent writers to one file are re-synchronised but can still race; use one file per process.
+  The strict signer locks each append and checks the durable head; use one file per signer process. This is not an atomic database/file outbox.
 - **When the audit log cannot be written** (tested with injected failures and one real deleted directory): before a
   signature exists the payment is refused (`AUDIT_UNAVAILABLE`) and the reservation is given back. After a signature
-  exists the result is kept, the spend stays counted, and the guard or signer halts; it stays halted after the disk
+  exists the spend stays counted, and the guard or signer halts (strict signer withholds the signature); it stays halted after the disk
   recovers until an operator successfully audits `resume()`, and `onAuditFailure` (default `console.error`) is called. A half-written
   last line is never appended to: the next write fails with `AuditWriteError` until the file is repaired. Not tested:
   a disk that fills mid-line on the real file system, and a log on a network drive.
@@ -71,19 +70,16 @@ What this project does **not** protect against. If one of these matters to you, 
   be spent); the caller sees a 3xx. A redirect that changes a POST into a GET drops the body. Not tested: HTTP/2,
   proxies, a non-Node `fetch`.
 - **SQLite store:** synchronous (a busy database blocks the event loop for up to 5 s) and it relies on `node:sqlite`,
-  which Node still marks experimental. The file carries a schema version (`PRAGMA user_version`, currently 2); a file
+  which Node still marks experimental. The file carries a schema version (`PRAGMA user_version`, currently 3); a file
   from before versions existed is upgraded in place on first open, a file from a newer version is refused. There is no
   downgrade. Records are kept until you call `SqliteStore.prune(olderThanMs)` (minimum 2 days; removes only records whose
-  creation and validity both ended before the cut-off, excluding unresolved signed/disputed rows); it is never called for you.
+  creation and validity both ended before the cut-off, excluding unresolved signing/ambiguous/signed/disputed rows); it is never called for you.
   The guard preserves settled lifetime totals and known payees. Do not use pruning as a retention policy on a signer's database: per-agent history and nonce memory must be retained. Not tested: a file on a network drive, a database
   with millions of rows, a power cut during migration (the step runs in one transaction, which SQLite guarantees).
 - **No metrics endpoint**, no dry-run (shadow) mode. Signer requests have IDs in HTTP responses and relevant audit events. Liveness and readiness are distinct probes; readiness is not a write or key-provider test.
-- **Clock and crash gap:** injected time is tested, but production wall-clock jumps, snapshot rollback and delayed signing across reservation expiry need stronger accounting. See INVARIANTS.md.
+- **Clock and crash gap:** injected time is tested, but the strict profile fences process-local clock jumps and persisted clock rollback; forward jumps across downtime, joint backup rollback and real provider reconciliation need further controls. See INVARIANTS.md.
 
 ### Product assumptions challenged by independent models
 
-The authorization admission cap is not a cap on debits settled in a later rolling window; per-agent allowances are not
-wallet-wide allowances. Wall-clock changes can alter budget windows. The active halt flag does not fence every
-pre-halt operation across a halt/resume cycle. A custom external key provider's exception is not, on its own, proof
-that a signature never escaped. See [SPECIFICATION-TESTING.md](SPECIFICATION-TESTING.md) for bounded witnesses and
+The authorization admission cap is not a cap on debits settled in a later rolling window; per-agent allowances alone are not wallet-wide allowances. Optional aggregate wallet policy, durable halt epochs and unknown-outcome retention now address three earlier witnesses within a shared ledger. Wall-clock changes across downtime can still alter budget windows. An external provider exception is not proof that a signature never escaped. See [SPECIFICATION-TESTING.md](SPECIFICATION-TESTING.md) for bounded witnesses and
 proposed stronger requirements. Do not use those proposed controls as current guarantees.

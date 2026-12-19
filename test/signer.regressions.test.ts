@@ -180,6 +180,7 @@ describe("signing schema is not shared mutable state", () => {
       // An immutable snapshot is also acceptable.
       expect(err).toBeInstanceOf(TypeError);
     }
+    expect(() => parseTransferAuthorization(typedData(now))).not.toThrow();
     expect(parseTransferAuthorization(typedData(now)).typedData.types.TransferWithAuthorization[0]).toEqual({
       name: "from",
       type: "address",

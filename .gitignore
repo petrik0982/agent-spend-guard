@@ -11,3 +11,5 @@ signer-data
 coverage
 reports
 .stryker-tmp
+
+runtime/node_modules

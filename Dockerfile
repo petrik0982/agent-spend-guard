@@ -9,7 +9,7 @@ COPY src ./src
 COPY examples ./examples
 COPY test ./test
 COPY attacks ./attacks
-COPY tools/security-mutations.mjs ./tools/security-mutations.mjs
+COPY tools/security-mutations.mjs tools/benchmark.mjs ./tools/
 
 # `docker build --target test .` runs typecheck + the full suite and fails the build if anything breaks.
 FROM base AS test
@@ -28,17 +28,9 @@ RUN npm run build
 # the less an attacker who reaches it can do. Nothing here is a substitute for keeping the host itself clean.
 FROM node:22-slim AS signer-deps
 WORKDIR /app
-COPY package.json package-lock.json ./
-# Why a full install and then a clean-up instead of "npm ci --omit=dev":
-# viem and @x402/core are peer dependencies of the library and are recorded as dev dependencies in the lockfile,
-# so --omit=dev would drop the two packages the signer needs most. A full install keeps every version exactly as
-# the lockfile pins it; we then delete the build and test tooling, which the running signer has no use for.
-# --ignore-scripts: the package's own "prepare" step (a TypeScript build) belongs to the build stage, not here.
-RUN npm ci --ignore-scripts \
- && rm -rf node_modules/typescript node_modules/tsx node_modules/vitest node_modules/@vitest \
-           node_modules/esbuild node_modules/@esbuild node_modules/vite node_modules/@types \
- && rm -rf node_modules/.bin \
- && npm cache clean --force
+COPY runtime/package.json runtime/package-lock.json ./
+# Install precisely the standalone signer's locked runtime closure, not a pruned development tree.
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
 FROM node:22-slim AS signer
 ENV NODE_ENV=production NODE_NO_WARNINGS=1

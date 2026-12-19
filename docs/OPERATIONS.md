@@ -46,8 +46,7 @@ Node 22.13/22/24 CI, container scan, Docker liveness/TLS configuration, and inde
 
 - Testnet-only key with a small expendable balance; no mainnet acknowledgement flag. Keep key outside the agent's files,
   environment and process. Never pass private keys or tokens in chat, commit them, or share logs containing them.
-- Explicit allowed payees/assets and conservative per-payment/day/lifetime/rate limits for **every agent**. Compare the sum
-  of all agents' budgets to the wallet exposure; a global wallet ceiling is not implemented.
+- Explicit allowed payees/assets and conservative per-payment/day/lifetime/rate limits for **every agent**. Configure a shared `walletPolicy` for aggregate admission limits; it does not control settlement or spending outside the ledger.
 - Persistent local SQLite volume, dedicated audit file per signer instance, secret random HMAC audit key, external
   append-only storage for audit copies and periodic independently retained heads. Keep the signer's database, audit and
   policy generation together; do not let two processes write the same audit file.
@@ -67,7 +66,7 @@ read and no halt is in effect, or 503 otherwise. Neither probes key-provider ava
 finality, remaining budget or a successful signing path. Both return no private details. Monitor readiness independently
 of liveness: an intentional halt must not trigger an endless restart loop. Use the authenticated `/v1/stats` route
 and audit reports for budgets; monitor error/denial rates, volume growth, time sync, disk space and startup failures.
-Metrics, tracing and automated alerts still need implementation.
+The stats response separates signed admission and outstanding liability. Export and alert on these counters using your own monitoring; a metrics/tracing backend is not bundled.
 
 1. Halt using the narrow halt role or the persisted STOP file. Confirm readiness is 503 and new requests are refused.
 2. Isolate affected agent/network. Treat outstanding authorizations as spendable until they cannot settle. A halt cannot
@@ -86,8 +85,7 @@ Do not promise a simple file copy while SQLite is live. Stop admissions and stop
 consistent snapshot procedure, including WAL handling. Save a verified audit head externally together with the snapshot
 and policy version. A restore to an older state can resurrect already spent budget/nonces; hold the restored signer
 offline and compare all authorization and on-chain history against external evidence before allowing any key use.
-If history is incomplete, remain halted and rotate to a fresh wallet after reconciliation. No tested rollback-detection
-protocol, automated restore or production disaster-recovery guarantee is provided yet.
+If history is incomplete, remain halted and rotate to a fresh wallet after reconciliation. The strict profile checks the log against a durable database checkpoint and optional external checkpoint, rejecting mismatches. Rolling back both together without an independently retained checkpoint remains undetectable; automated restore and disaster recovery are not guaranteed.
 
 ## 5. Requirement exploration and retention
 
@@ -98,3 +96,29 @@ guarantees. For guard SQLite pruning, retain at least the configured duplicate w
 retention; never prune signer history as a retention policy. Dashboard amounts track admission windows, not actual
 settlement-time debits. External provider timeouts with uncertain signing outcomes require investigation, not an
 assumption that nothing was signed.
+
+## 6. Strict signer profile (integration API; not a mainnet approval)
+
+Use the programmatic `SignerService` interface with `production: true`, a trusted external account adapter declared
+with `keyProtection: "external"`, durable SQLite, a keyed audit file, explicit payees, pinned asset domain name/version,
+and `walletPolicy` with lifetime limits. Serve via `createSignerServer` with mutual TLS. This opt-in profile verifies
+recovered signatures and withholds results if audit confirmation fails; it persists a profile marker to prevent downgrade.
+Provide an independently retained `auditCheckpoint` when restoring; check the interface before integrating.
+Default strict provider deadline is 5 s, unresolved quota 16 per agent, clock drift tolerance 60 s. These do not cancel
+the underlying key operation or resolve unknown outcomes. Operators must not delete unresolved liabilities.
+A stale audit writer lock, checkpoint mismatch, or malformed history is a fail-closed startup failure; investigate
+on a copy rather than automatically removing locks or rewinding files.
+
+The plaintext CLI remains for testnet staging. Validate configuration before mounting keys:
+
+```sh
+npm run signer -- check-config --config ./signer.config.json
+npm run benchmark
+ASG_BENCH_ROWS=100000 ASG_BENCH_AGENTS=100 ASG_BENCH_RUNS=10 npm run benchmark
+npm ci --prefix runtime --omit=dev --ignore-scripts
+npm sbom --prefix runtime --omit=dev --sbom-format cyclonedx
+```
+
+The synthetic benchmark reports admission latency, throughput, memory, disk size, startup and stats duration for
+both stores; it does not include actual KMS, TLS or filesystem contention. Lifetime policies can still scan historical
+rows. Calibrate limits and latency on the target hardware before deployment. See [AUDIT2-STATUS.md](AUDIT2-STATUS.md).

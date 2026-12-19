@@ -8,6 +8,7 @@ import {
   readSync,
   readdirSync,
   renameSync,
+  rmSync,
   statSync,
   truncateSync,
   writeFileSync,
@@ -87,6 +88,10 @@ export interface AuditOptions {
    * between files (see `AuditLog.verifyRotated`). Omit for a single, ever-growing file.
    */
   maxBytes?: number;
+  /** Fail closed if a second writer or abandoned lock is present. */
+  singleWriter?: boolean;
+  /** Previously persisted or externally trusted checkpoint. */
+  expectedHead?: { seq: number; hash: string };
 }
 
 /** Entry that starts every file after a rotation. It carries the chain on: its `seq` and `prevHash` follow the old file. */
@@ -137,9 +142,15 @@ export class AuditLog {
       throw new Error("audit maxBytes must be an integer of at least 4096");
     const path = opts.path;
     if (path) {
+      if (opts.singleWriter && existsSync(`${path}.lock`)) throw new Error("audit writer lock exists; inspect before recovery");
       this.finishInterruptedRotation(path);
+      if (!existsSync(dirname(path)) && opts.expectedHead && opts.expectedHead.seq > 0)
+        throw new Error("audit checkpoint history is missing");
       if (existsSync(dirname(path))) {
-        const res = AuditLog.verifyRotated(path, this.key ? { key: this.key } : {});
+        const res = AuditLog.verifyRotated(path, {
+          ...(this.key ? { key: this.key } : {}),
+          ...(opts.expectedHead ? { head: opts.expectedHead } : {}),
+        });
         if (!res.ok) {
           const hint = this.key
             ? " (or the file was written with a different key or without one)"
@@ -294,7 +305,18 @@ export class AuditLog {
    */
   append(event: string, data: Record<string, unknown> = {}): AuditEntry {
     let entry: AuditEntry;
+    let lock: string | undefined;
     try {
+      if (this.opts.path && this.opts.singleWriter) {
+        const name = `${this.opts.path}.lock`;
+        const fd = openSync(name, "wx", 0o600);
+        lock = name;
+        try {
+          writeFileSync(fd, String(process.pid));
+        } finally {
+          closeSync(fd);
+        }
+      }
       this.resyncFromFile();
       const path = this.opts.path;
       if (path && this.opts.maxBytes !== undefined && existsSync(path) && statSync(path).size >= this.opts.maxBytes) {
@@ -312,6 +334,8 @@ export class AuditLog {
       this.size = -1; // whatever happened to the file, look at it again before the next attempt
       if (e instanceof AuditWriteError) throw e;
       throw new AuditWriteError(`audit log could not be written: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+    } finally {
+      if (lock) rmSync(lock);
     }
     this.commit(entry);
     this.fire(entry);

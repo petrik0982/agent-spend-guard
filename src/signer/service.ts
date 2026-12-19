@@ -3,10 +3,11 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { assertKeyMayServe, type KeyProtection, type SignerAccount } from "./key-source.js";
 import { AuditLog, type AuditOptions } from "../audit.js";
+import { performance } from "node:perf_hooks";
 import { formatAtomic } from "../money.js";
 import { assertKnownKeys, decisionHistoryStart, evaluate, resolvePolicy, isOutstanding, type ResolvedPolicy } from "../policy.js";
 import { currentDailyRecords, decisionRecords, MemoryStore, type SpendStore } from "../store.js";
-import type { GuardPolicy, PaymentInput } from "../types.js";
+import type { AssetRule, GuardPolicy, PaymentInput } from "../types.js";
 import { parseTransferAuthorization, SignerDenied } from "./typed-data.js";
 
 export const sha256Hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -64,6 +65,13 @@ export interface SignerOptions {
   agents: Record<string, SignerAgent>;
   /** Optional wallet-wide policy: enforced in the same transaction as each agent's policy. */
   walletPolicy?: SignerPolicy;
+  /** Strict deployment profile, no plaintext keys, ephemeral stores, open payees, or missing wallet ceiling. */
+  production?: boolean;
+  maxOutstandingPerAgent?: number;
+  providerTimeoutMs?: number;
+  maxClockSkewMs?: number;
+  /** Independent checkpoint from an operator/collector, in addition to the ledger checkpoint. */
+  auditCheckpoint?: { seq: number; hash: string };
   /** Can halt, resume and read stats. A list of up to 4 hashes allows rotation. */
   adminTokenSha256: string | string[];
   /** Can only halt (POST /v1/halt): safe to hand to a watchdog or a monitoring system, which can stop signing but never restart it. */
@@ -112,6 +120,8 @@ export class SignerService {
   private agentTokens = new Map<string, string[]>();
   private walletPolicy?: ResolvedPolicy;
   private walletFingerprint: string;
+  private readonly wallStart: number;
+  private readonly elapsedStart = performance.now();
   private roleTokens: Record<AdminRole, string[]>;
 
   constructor(private opts: SignerOptions) {
@@ -126,6 +136,13 @@ export class SignerService {
       throw new Error("acknowledgePlaintextKeyOnMainnet must be true or false");
     this.store = opts.store ?? new MemoryStore();
     this.now = opts.now ?? Date.now;
+    this.wallStart = this.now();
+    if (opts.production !== undefined && typeof opts.production !== "boolean") throw new Error("production must be true or false");
+    if (!/^0x[0-9a-fA-F]{40}$/.test(this.address)) throw new Error("invalid signer account address");
+    for (const key of ["maxOutstandingPerAgent", "providerTimeoutMs", "maxClockSkewMs"] as const) {
+      const v = opts[key];
+      if (v !== undefined && (!Number.isSafeInteger(v) || v <= 0 || v > 2_147_483_647)) throw new Error(`invalid ${key}`);
+    }
     this.roleTokens = {
       admin: hashList(opts.adminTokenSha256, "adminTokenSha256"),
       halt: hashList(opts.haltTokenSha256, "haltTokenSha256"),
@@ -196,9 +213,20 @@ export class SignerService {
             throw new Error("walletPolicy must cover every agent asset with matching decimals");
         }
     }
+    if (opts.production) {
+      if (opts.keyProtection !== "external" || !this.store.durable || !opts.auditPath || !opts.auditKey || !this.walletPolicy)
+        throw new Error("production requires external key protection, durable store, keyed file audit and walletPolicy");
+      if (Object.values(opts.agents).some((a) => a.allowAnyPayee)) throw new Error("production requires explicit agent payee allow-lists");
+      for (const asset of this.walletPolicy.assets) {
+        if (asset.totalBudget === undefined || !asset.domainName || !asset.domainVersion)
+          throw new Error("production requires lifetime cap and pinned EIP-712 domain for every wallet asset");
+      }
+    }
     const scope = this.address.toLowerCase();
     const policyFingerprint = (this.walletFingerprint = sha256Hex(JSON.stringify(this.walletPolicy ?? null)));
     this.store.atomically(() => {
+      if (this.store.getFlag("signerProduction") === "true" && !this.production)
+        throw new Error("store requires production profile; downgrade refused");
       const bound = this.store.getFlag("signerWallet");
       const fingerprint = this.store.getFlag("walletPolicyFingerprint");
       if (bound !== undefined && bound !== scope) throw new Error("store belongs to a different signer wallet");
@@ -212,11 +240,27 @@ export class SignerService {
     if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
     if (opts.auditKey !== undefined) ao.key = opts.auditKey;
     if (opts.auditMaxBytes !== undefined) ao.maxBytes = opts.auditMaxBytes;
+    if (opts.production) {
+      ao.singleWriter = true;
+      const stored = this.store.getFlag("auditCheckpoint");
+      if (stored) ao.expectedHead = JSON.parse(stored) as NonNullable<AuditOptions["expectedHead"]>;
+      if (opts.auditCheckpoint) {
+        const verified = AuditLog.verifyRotated(opts.auditPath!, { key: opts.auditKey!, head: opts.auditCheckpoint });
+        if (!verified.ok) throw new Error("external audit checkpoint mismatch");
+      }
+    }
     this.audit = new AuditLog(ao);
+    if (
+      this.production &&
+      this.audit.head.seq > 0 &&
+      (!ao.expectedHead || this.audit.head.seq !== ao.expectedHead.seq || this.audit.head.hash !== ao.expectedHead.hash)
+    )
+      throw new Error("audit history is ahead of the ledger checkpoint; inspect rollback or interrupted write before starting");
+    if (this.production) this.store.atomically(() => this.store.setFlag("signerProduction", "true"));
     const anyPayee = Object.entries(opts.agents)
       .filter(([, a]) => a.allowAnyPayee)
       .map(([id]) => id);
-    this.audit.append("signer_started", {
+    this.appendAudit("signer_started", {
       address: opts.account.address,
       agents: Object.keys(opts.agents),
       anyPayee,
@@ -229,8 +273,32 @@ export class SignerService {
     }
     if (!opts.store) {
       // Budgets, the nonce memory and the rate limit all live in the store. In memory they vanish on restart.
-      this.audit.append("ephemeral_store", { note: "no durable store: budgets and nonces are forgotten when this process stops" });
+      this.appendAudit("ephemeral_store", { note: "no durable store: budgets and nonces are forgotten when this process stops" });
     }
+  }
+
+  get production(): boolean {
+    return this.opts.production === true;
+  }
+
+  private appendAudit(event: string, data: Record<string, unknown> = {}) {
+    this.audit.append(event, data);
+    this.checkpoint();
+  }
+  private checkpoint() {
+    if (!this.production) return;
+    const head = this.audit.head;
+    this.store.atomically(() => {
+      const raw = this.store.getFlag("auditCheckpoint");
+      const previous = raw ? (JSON.parse(raw) as typeof head) : undefined;
+      if (previous && (previous.seq > head.seq || (previous.seq === head.seq && previous.hash !== head.hash)))
+        throw new Error("audit checkpoint would regress or fork");
+      this.store.setFlag("auditCheckpoint", JSON.stringify(head));
+    });
+  }
+
+  private profileMatches(): boolean {
+    return this.store.getFlag("signerProduction") !== "true" || this.production;
   }
 
   get address(): `0x${string}` {
@@ -271,12 +339,12 @@ export class SignerService {
   }
   halt(reason = "manual", ctx: RequestContext & { by?: AdminRole } = {}) {
     this.latchHalt(reason);
-    this.audit.append("halted", { reason, ...ctx });
+    this.appendAudit("halted", { reason, ...ctx });
   }
   resume(ctx: RequestContext & { by?: AdminRole } = {}) {
     // Do not reopen signing if the operator cannot record the resume.
     const epoch = this.epoch();
-    this.audit.append("resumed", { ...ctx });
+    this.appendAudit("resumed", { ...ctx });
     this.store.atomically(() => {
       if (this.epoch() === epoch) this.store.setFlag("halted", undefined);
     });
@@ -286,33 +354,29 @@ export class SignerService {
     const now = this.now();
     const recs = currentDailyRecords(this.store, now);
     const ids = agentId ? [agentId] : Object.keys(this.opts.agents);
+    const assetStats = (a: AssetRule, id?: string) => {
+      const mine = recs.filter((r) => (id === undefined || r.host === id) && r.network === a.network && r.asset.toLowerCase() === a.asset);
+      const signed = mine.filter((r) => r.state === "signed").reduce((s, r) => s + BigInt(r.amount), 0n);
+      const outstanding = mine.filter(isOutstanding).reduce((s, r) => s + BigInt(r.amount), 0n);
+      const used = signed + outstanding;
+      const budget = BigInt(a.dailyBudget);
+      return {
+        symbol: a.symbol,
+        network: a.network,
+        asset: a.asset,
+        // Historical field includes unresolved exposure; separate counters clarify that it is not chain settlement.
+        signed24h: formatAtomic(used, a.decimals),
+        signedAdmission24h: formatAtomic(signed, a.decimals),
+        outstanding: formatAtomic(outstanding, a.decimals),
+        dailyBudget: formatAtomic(budget, a.decimals),
+        remaining24h: formatAtomic(budget > used ? budget - used : 0n, a.decimals),
+      };
+    };
     return {
       address: this.address,
       halted: this.haltedReason(),
-      agents: ids.map((id) => {
-        const pol = this.policies.get(id);
-        return {
-          agent: id,
-          assets: (pol?.assets ?? []).map((a) => {
-            const used = recs
-              .filter(
-                (r) =>
-                  r.host === id &&
-                  r.network === a.network &&
-                  r.asset.toLowerCase() === a.asset &&
-                  (r.state === "signed" || isOutstanding(r)),
-              )
-              .reduce((s, r) => s + BigInt(r.amount), 0n);
-            const budget = BigInt(a.dailyBudget);
-            return {
-              symbol: a.symbol,
-              signed24h: formatAtomic(used, a.decimals),
-              dailyBudget: formatAtomic(budget, a.decimals),
-              remaining24h: formatAtomic(budget > used ? budget - used : 0n, a.decimals),
-            };
-          }),
-        };
-      }),
+      ...(this.walletPolicy ? { wallet: { assets: this.walletPolicy.assets.map((a) => assetStats(a)) } } : {}),
+      agents: ids.map((id) => ({ agent: id, assets: (this.policies.get(id)?.assets ?? []).map((a) => assetStats(a, id)) })),
     };
   }
 
@@ -324,7 +388,7 @@ export class SignerService {
       if (e instanceof SignerDenied) {
         // A refusal stays a refusal even if it cannot be written down.
         try {
-          this.audit.append("sign_denied", { agent: agentId, code: e.code, message: e.message.slice(0, 200), ...ctx });
+          this.appendAudit("sign_denied", { agent: agentId, code: e.code, message: e.message.slice(0, 200), ...ctx });
         } catch {
           /* see above */
         }
@@ -342,6 +406,14 @@ export class SignerService {
     const p = parseTransferAuthorization(raw);
     if (p.from !== this.address.toLowerCase()) throw new SignerDenied("FROM_MISMATCH", "authorization is not from this signer's address");
 
+    for (const policy of [pol, this.walletPolicy]) {
+      const asset = policy?.assets.find((a) => a.network === p.network && a.asset === p.asset);
+      if (
+        asset?.domainName !== undefined &&
+        (p.typedData.domain.name !== asset.domainName || p.typedData.domain.version !== asset.domainVersion)
+      )
+        throw new SignerDenied("DOMAIN_MISMATCH", "authorization domain does not match the asset registry");
+    }
     const nowMs = this.now();
     const nowSec = BigInt(Math.floor(nowMs / 1000));
     if (p.validBefore <= nowSec) throw new SignerDenied("EXPIRED", "authorization is already expired");
@@ -363,11 +435,30 @@ export class SignerService {
     const needsAll = pol.assets.some((a) => a.totalBudget !== undefined) || pol.approveNewPayees;
     let epoch = "";
     const outcome = this.store.atomically((tx) => {
-      if (this.store.getFlag("walletPolicyFingerprint") !== this.walletFingerprint)
+      if (!this.profileMatches() || this.store.getFlag("walletPolicyFingerprint") !== this.walletFingerprint)
         return { code: "HALTED", message: "wallet policy changed; restart with the registered policy" } as const;
       const stopped = this.haltedReason();
       if (stopped !== undefined) return { code: "HALTED", message: stopped } as const;
       epoch = this.epoch();
+      const skewLimit = this.opts.maxClockSkewMs ?? (this.production ? 60_000 : undefined);
+      if (skewLimit !== undefined) {
+        const elapsed = performance.now() - this.elapsedStart;
+        const floor = Number(this.store.getFlag("clockFloor") ?? "0");
+        if (
+          !Number.isSafeInteger(nowMs) ||
+          !Number.isFinite(floor) ||
+          nowMs < floor ||
+          Math.abs(nowMs - this.wallStart - elapsed) > skewLimit
+        )
+          return { code: "CLOCK_UNTRUSTED", message: "wall clock differs from trusted process elapsed time or persisted floor" } as const;
+        this.store.setFlag("clockFloor", String(nowMs));
+      }
+      const maxOutstanding = this.opts.maxOutstandingPerAgent ?? (this.production ? 16 : undefined);
+      if (
+        maxOutstanding !== undefined &&
+        (tx.outstanding?.() ?? tx.since(0).filter(isOutstanding)).filter((r) => r.host === agentId).length >= maxOutstanding
+      )
+        return { code: "OUTSTANDING_LIMIT", message: "too many unresolved signing operations" } as const;
       if (tx.get(p.nonce)) return { code: "NONCE_REUSED", message: "this nonce was already signed" } as const;
       const mine = decisionRecords(tx, needsAll ? 0 : decisionHistoryStart(nowMs, pol.duplicateWindowSeconds))
         .filter((r) => r.host === agentId)
@@ -380,11 +471,14 @@ export class SignerService {
       if (d.action === "approve")
         return { code: "APPROVAL_REQUIRED", message: `${d.reason}; the signer has no approver, so the request is refused` } as const;
       if (this.walletPolicy) {
-        const all = decisionRecords(tx, 0).map((r) => ({
-          ...r,
-          url: input.url,
-          ...(r.state === "signed" ? { expiresAt: Number.MAX_SAFE_INTEGER } : {}),
-        }));
+        const walletNeedsAll = this.walletPolicy.assets.some((a) => a.totalBudget !== undefined);
+        const all = decisionRecords(tx, walletNeedsAll ? 0 : decisionHistoryStart(nowMs, this.walletPolicy.duplicateWindowSeconds)).map(
+          (r) => ({
+            ...r,
+            url: input.url,
+            ...(r.state === "signed" ? { expiresAt: Number.MAX_SAFE_INTEGER } : {}),
+          }),
+        );
         const cap = evaluate(this.walletPolicy, input, { records: all, now: nowMs });
         if (cap.action !== "allow")
           return { code: "OVER_WALLET_BUDGET", message: cap.action === "deny" ? cap.message : cap.reason } as const;
@@ -423,7 +517,7 @@ export class SignerService {
     // Write-ahead: the intent is on disk before the key is used. If it cannot be written nothing is signed, so the
     // reservation made above is given back.
     try {
-      this.audit.append("sign_authorized", detail);
+      this.appendAudit("sign_authorized", detail);
     } catch {
       this.store.atomically((tx) => tx.update(p.nonce, { state: "failed" }));
       throw new SignerDenied("AUDIT_UNAVAILABLE", "the audit log cannot be written, so nothing is signed", 503);
@@ -431,19 +525,48 @@ export class SignerService {
 
     // The audit callback, stop file or another process may have halted us during the write-ahead operation.
     const stoppedBeforeKey = this.haltedReason();
-    if (stoppedBeforeKey !== undefined || this.epoch() !== epoch) {
+    if (
+      stoppedBeforeKey !== undefined ||
+      this.epoch() !== epoch ||
+      !this.profileMatches() ||
+      this.store.getFlag("walletPolicyFingerprint") !== this.walletFingerprint
+    ) {
       this.store.atomically((tx) => tx.update(p.nonce, { state: "failed" }));
       throw new SignerDenied("HALTED", `signing is halted: ${stoppedBeforeKey}`);
     }
 
     let signature: `0x${string}`;
     try {
-      signature = await this.opts.account.signTypedData(p.typedData);
+      const pending = this.opts.account.signTypedData(p.typedData);
+      const timeout = this.opts.providerTimeoutMs ?? (this.production ? 5000 : undefined);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        signature =
+          timeout === undefined
+            ? await pending
+            : await Promise.race([
+                pending,
+                new Promise<never>((_resolve, reject) => {
+                  timer = setTimeout(() => reject(new Error("provider deadline exceeded")), timeout);
+                }),
+              ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      if (this.production) {
+        const { recoverTypedDataAddress } = await import("viem");
+        if (
+          !/^0x[0-9a-fA-F]{130}$/.test(signature) ||
+          (await recoverTypedDataAddress({ ...p.typedData, signature })).toLowerCase() !== this.address.toLowerCase()
+        )
+          throw new Error("provider returned invalid signature");
+      }
     } catch (e) {
-      const ambiguous = this.opts.keyProtection === "external" && !(e instanceof DefinitelyNotSignedError);
+      const ambiguous =
+        (this.opts.keyProtection === "external" || this.opts.providerTimeoutMs !== undefined) && !(e instanceof DefinitelyNotSignedError);
       this.store.atomically((tx) => tx.update(p.nonce, { state: ambiguous ? "ambiguous" : "failed" }));
       try {
-        this.audit.append("sign_error", {
+        this.appendAudit("sign_error", {
           agent: agentId,
           nonce: p.nonce,
           outcome: ambiguous ? "ambiguous" : "not_signed",
@@ -457,10 +580,11 @@ export class SignerService {
     // (the caller would never learn what was signed), but nothing more is signed until a human has looked.
     this.store.atomically((tx) => tx.update(p.nonce, { state: nowMs <= this.now() - 86_400_000 ? "ambiguous" : "signed" }));
     const stoppedDuringKey = this.haltedReason();
-    const stale = this.epoch() !== epoch || this.store.getFlag("walletPolicyFingerprint") !== this.walletFingerprint;
+    const stale =
+      this.epoch() !== epoch || !this.profileMatches() || this.store.getFlag("walletPolicyFingerprint") !== this.walletFingerprint;
     let confirmationWritten = false;
     try {
-      this.audit.append("signed", detail);
+      this.appendAudit("signed", detail);
       confirmationWritten = true;
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
@@ -475,6 +599,8 @@ export class SignerService {
     // Preserve the existing post-sign audit-failure contract: a failure in confirmation alone returns that signature
     // and halts subsequent requests. An independently observed halt, however, withholds the in-flight signature.
     const stopped = stoppedDuringKey ?? (confirmationWritten ? this.haltedReason() : undefined);
+    if (this.production && !confirmationWritten)
+      throw new SignerDenied("AUDIT_UNAVAILABLE", "signature withheld: audit confirmation unavailable", 503);
     if (stopped !== undefined || stale || (confirmationWritten && this.epoch() !== epoch))
       throw new SignerDenied("HALTED", `signing is halted: ${stopped ?? "stale signing epoch"}`);
     return signature;

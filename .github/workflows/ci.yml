@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -109,3 +113,30 @@ jobs:
           if grep -qi sqlite err.txt; then echo "root import printed a SQLite warning"; cat err.txt; exit 1; fi
           node -e "import('@petrik0982/agent-spend-guard/signer').then((m) => { if (typeof m.SignerService !== 'function') process.exit(1); console.log('signer entry ok'); })"
           node -e "import('@petrik0982/agent-spend-guard/sqlite').then((m) => { if (typeof m.SqliteStore !== 'function') process.exit(1); console.log('sqlite entry ok'); })"
+
+  signer-runtime:
+    name: standalone signer runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: runtime/package-lock.json
+      - run: npm ci --prefix runtime --omit=dev --ignore-scripts
+      - run: npm audit --prefix runtime --omit=dev --audit-level=high
+      - run: npm sbom --prefix runtime --omit=dev --sbom-format cyclonedx > signer-sbom.json
+      - run: docker build --target signer -t asg-signer:ci .
+      - name: unprivileged minimal runtime
+        run: |
+          docker run --rm --entrypoint node asg-signer:ci -e 'if(process.getuid() === 0) process.exit(1); import("./dist/signer/index.js").then(m => { if(typeof m.SignerService !== "function") process.exit(1) })'
+          docker run --rm --entrypoint sh asg-signer:ci -c 'test ! -d node_modules/typescript && test ! -d node_modules/vitest && test ! -d node_modules/@x402'
+          docker image inspect asg-signer:ci > signer-image.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signer-runtime-evidence
+          path: |
+            signer-sbom.json
+            signer-image.json

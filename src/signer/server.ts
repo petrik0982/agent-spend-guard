@@ -10,6 +10,8 @@ export interface SignerServerOptions {
   port?: number;
   /** Largest accepted request body in bytes. Default 16 KiB; a real authorization is under 1 KiB. */
   maxBodyBytes?: number;
+  maxConcurrentRequests?: number;
+  maxConcurrentPerAgent?: number;
   /** Failed authentications per client address per minute before it is locked out for a minute. Default 10. */
   maxAuthFailuresPerMinute?: number;
   /** How many client addresses the failure counter remembers at most. Default 10000. */
@@ -106,6 +108,7 @@ function readBody(req: IncomingMessage, max: number): Promise<string> {
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
+    req.on("aborted", () => reject(new Error("request aborted")));
   });
 }
 
@@ -124,7 +127,12 @@ export function createSignerServer(
   svc: SignerService,
   opts: SignerServerOptions = {},
 ): { server: Server | TlsServer; listen(): Promise<{ url: string }>; close(): Promise<void> } {
+  if (svc.production && !opts.tls?.clientCa) throw new Error("production signer requires mutual TLS");
   const maxBody = positiveBound(opts.maxBodyBytes ?? 16 * 1024, "maxBodyBytes");
+  const maxConcurrent = positiveBound(opts.maxConcurrentRequests ?? 128, "maxConcurrentRequests");
+  const maxPerAgent = positiveBound(opts.maxConcurrentPerAgent ?? 16, "maxConcurrentPerAgent");
+  let inflight = 0;
+  const byAgent = new Map<string, number>();
   const maxFails = opts.maxAuthFailuresPerMinute ?? 10;
   const now = opts.now ?? Date.now;
   const tracker = new AuthFailureTracker({ maxFailures: maxFails, maxAddresses: opts.maxTrackedAddresses ?? MAX_TRACKED_ADDRESSES, now });
@@ -173,15 +181,26 @@ export function createSignerServer(
         if (!agent) return fail(res, 403, "FORBIDDEN", "agent token required");
         if (!String(req.headers["content-type"] ?? "").startsWith("application/json"))
           return fail(res, 415, "BAD_CONTENT_TYPE", "send application/json");
-        const body = await readBody(req, maxBody);
-        let parsed: unknown;
+        const active = byAgent.get(agent) ?? 0;
+        if (inflight >= maxConcurrent || active >= maxPerAgent) return fail(res, 429, "INFLIGHT_LIMIT", "too many concurrent requests");
+        inflight++;
+        byAgent.set(agent, active + 1);
         try {
-          parsed = JSON.parse(body);
-        } catch {
-          return fail(res, 400, "BAD_JSON", "body is not valid JSON");
+          const body = await readBody(req, maxBody);
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(body);
+          } catch {
+            return fail(res, 400, "BAD_JSON", "body is not valid JSON");
+          }
+          const signature = await svc.signTypedData(agent, parsed, ctx);
+          return send(res, 200, { signature });
+        } finally {
+          inflight--;
+          const remaining = (byAgent.get(agent) ?? 1) - 1;
+          if (remaining === 0) byAgent.delete(agent);
+          else byAgent.set(agent, remaining);
         }
-        const signature = await svc.signTypedData(agent, parsed, ctx);
-        return send(res, 200, { signature });
       }
 
       // ---- admin routes -------------------------------------------------------

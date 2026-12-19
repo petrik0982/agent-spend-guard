@@ -38,7 +38,12 @@ the agent sees; the signer returns it in the JSON body and writes `sign_denied`.
 | `EXPIRED` / `VALID_AFTER_FUTURE` | 403 | `validBefore` already passed / `validAfter` too far ahead |
 | `UNKNOWN_AGENT` | 401 | token is valid but the agent has no policy (should not happen) |
 | `AUDIT_UNAVAILABLE` | 503 | the signer could not write its intent to the audit log first, so it did not sign |
-| `SIGN_ERROR` | 500 | signing itself failed; written to the audit log |
+| `SIGN_ERROR` | 500 | signing failed or timed out; an external outcome may remain charged |
+| `DOMAIN_MISMATCH` | 403 | domain name/version differs from pinned asset |
+| `OVER_WALLET_BUDGET` | 403 | aggregate wallet policy refused admission |
+| `CLOCK_UNTRUSTED` | 403 | clock violates elapsed-time or persisted-floor check |
+| `OUTSTANDING_LIMIT` | 403 | too many unresolved key operations |
+| `INFLIGHT_LIMIT` | 429 | authenticated HTTP concurrency quota exhausted |
 | `UNAUTHORIZED` | 401 | missing or wrong token |
 | `FORBIDDEN` | 403 | right token, wrong route: an agent token on an admin route, an admin token on a signing route, a `halt` token on `/v1/resume` or `/v1/stats`, a `stats` token on `/v1/halt` or `/v1/resume` |
 | `TOO_MANY_FAILURES` | 429 | too many bad tokens from this address; a valid token is never blocked |

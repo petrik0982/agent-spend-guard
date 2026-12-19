@@ -359,6 +359,8 @@ export class SpendGuard {
     r: { network: string; asset: string; amount: string; payTo: string; scheme: string; maxTimeoutSeconds: number },
   ): Promise<void | { abort: true; reason: string }> {
     const input = this.inputFrom(url, r);
+    // An async approver must authorize exactly what is ultimately reserved, not a mutable SDK requirements object.
+    const requirementsHash = this.payloadHash(r);
     const view = {
       url,
       host: input.requestHost ?? parseHttpUrl(url)?.hostname ?? "",
@@ -411,6 +413,10 @@ export class SpendGuard {
       return { abort: true, reason: `Payment blocked by spend guard [${code}]: ${forDisplay(message, 300)}` };
     }
 
+    if (requirementsHash !== this.payloadHash(r)) {
+      this.tryAudit("payment_denied", { ...view, code: "REQUIREMENTS_CHANGED", message: "payment requirements changed during approval" });
+      return { abort: true, reason: "Payment blocked by spend guard [REQUIREMENTS_CHANGED]: payment requirements changed during approval" };
+    }
     // Reserve under the same atomic section that re-checks the budget, so parallel requests cannot overspend together.
     const now = this.now();
     const id = randomUUID();
@@ -423,7 +429,12 @@ export class SpendGuard {
         lifetime: tx,
       });
       const ok = d.action === "allow" || (d.action === "approve" && approved);
-      if (!ok) return d;
+      if (!ok)
+        return {
+          inserted: false as const,
+          code: d.action === "deny" ? d.code : "APPROVAL_REQUIRED",
+          message: d.action === "deny" ? d.message : "payment requires a new approval",
+        };
       const rec: SpendRecord = {
         id,
         createdAt: now,
@@ -438,9 +449,9 @@ export class SpendGuard {
         url: input.requestUrl ?? url,
       };
       tx.insert(rec);
-      return d;
+      return { inserted: true as const };
     });
-    if (reserved.action === "deny") {
+    if (!reserved.inserted) {
       this.tryAudit("payment_denied", { ...view, code: reserved.code, message: reserved.message });
       return { abort: true, reason: `Payment blocked by spend guard [${reserved.code}]: ${forDisplay(reserved.message, 300)}` };
     }
@@ -455,7 +466,7 @@ export class SpendGuard {
     }
     const k = this.key(url, r);
     const attempt = this.attempts.getStore();
-    if (attempt) Object.assign(attempt, { id, epoch, key: k, requirements: this.payloadHash(r) });
+    if (attempt) Object.assign(attempt, { id, epoch, key: k, requirements: requirementsHash });
     this.sweepPending(now);
     this.pending.set(k, [...(this.pending.get(k) ?? []), { id, expiresAt: Number.MAX_SAFE_INTEGER }]);
     // Write-ahead rule: no signature without a record that it was about to be made. If the record cannot be

@@ -21,7 +21,7 @@ export type SignerAccount = Pick<PrivateKeyAccount, "address" | "signTypedData">
 export type KeyProtection = "plaintext" | "external";
 
 /** Chain ids that are test networks or local development chains. Everything else counts as a main network. */
-export const TESTNET_CHAIN_IDS: ReadonlySet<number> = new Set([
+const TESTNET_IDS = new Set([
   84532, // Base Sepolia
   11155111, // Ethereum Sepolia
   17000, // Ethereum Holesky
@@ -34,6 +34,8 @@ export const TESTNET_CHAIN_IDS: ReadonlySet<number> = new Set([
   31337,
 ]);
 
+export const TESTNET_CHAIN_IDS: ReadonlySet<number> = new Set(TESTNET_IDS);
+
 const chainIdOf = (network: string): number | undefined => {
   const m = /^eip155:([0-9]{1,12})$/.exec(network);
   return m ? Number(m[1]) : undefined;
@@ -42,7 +44,7 @@ const chainIdOf = (network: string): number | undefined => {
 /** True when the CAIP-2 network is not a known test network. Unparseable names count as main networks. */
 export function isMainnetLike(network: string): boolean {
   const id = chainIdOf(network);
-  return id === undefined || !TESTNET_CHAIN_IDS.has(id);
+  return id === undefined || !TESTNET_IDS.has(id);
 }
 
 /**

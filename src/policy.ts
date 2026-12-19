@@ -61,6 +61,8 @@ const ASSET_KEYS = [
   "asset",
   "symbol",
   "decimals",
+  "domainName",
+  "domainVersion",
   "maxPerPayment",
   "dailyBudget",
   "totalBudget",
@@ -141,6 +143,17 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
     if (assetIds.has(assetId)) throw new Error(`duplicate policy asset ${assetId}`);
     assetIds.add(assetId);
     if (!Number.isInteger(a.decimals) || a.decimals < 0 || a.decimals > 36) throw new Error(`policy asset ${a.symbol}: bad decimals`);
+    if (a.domainName !== undefined || a.domainVersion !== undefined) {
+      if (
+        typeof a.domainName !== "string" ||
+        a.domainName.length < 1 ||
+        a.domainName.length > 64 ||
+        typeof a.domainVersion !== "string" ||
+        a.domainVersion.length < 1 ||
+        a.domainVersion.length > 16
+      )
+        throw new Error("invalid asset EIP-712 domain");
+    }
     if (a.usdPegged !== undefined && typeof a.usdPegged !== "boolean")
       throw new Error(`policy asset ${a.symbol}: usdPegged must be true or false`);
   }

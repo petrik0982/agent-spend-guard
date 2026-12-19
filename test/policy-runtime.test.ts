@@ -37,7 +37,7 @@ describe("runtime policy configuration", () => {
       blockedPayTo: [],
     });
     const resolved = resolvePolicy(source);
-    source.schemes!.push("upto");
+    expect(() => source.schemes!.push("upto")).not.toThrow();
     source.assets[0]!.dailyBudget = "99999999";
     source.allowedHosts!.push("anything.example.com");
     expect(resolved.schemes).toEqual(["exact"]);

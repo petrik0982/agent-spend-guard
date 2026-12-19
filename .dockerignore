@@ -1,6 +1,8 @@
 node_modules
 tools/*
 !tools/security-mutations.mjs
+!tools/benchmark.mjs
+runtime/node_modules
 dist
 data
 .git

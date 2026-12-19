@@ -1,6 +1,6 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { DAY_MS } from "./policy.js";
-import { mayUpdate, runStoreTransaction, type SpendStore, type StoreTx } from "./store.js";
+import { mayUpdate, runStoreTransaction, type SpendStore, type StoreReadTx, type StoreTx } from "./store.js";
 import type { SpendRecord } from "./types.js";
 
 /*
@@ -22,6 +22,7 @@ const MIN_PRUNE_AGE_MS = 2 * DAY_MS;
 
 /** Durable store. Uses BEGIN IMMEDIATE so several processes sharing one file cannot overspend together. */
 export class SqliteStore implements SpendStore {
+  readonly durable: boolean;
   private db: DatabaseSync;
   private q!: {
     insert: StatementSync;
@@ -39,6 +40,7 @@ export class SqliteStore implements SpendStore {
     payeeGet: StatementSync;
   };
   constructor(private readonly path: string) {
+    this.durable = path !== ":memory:" && path !== "";
     this.db = new DatabaseSync(path);
     // Setting busy_timeout first helps, but SQLite still answers "locked" at once in a few start-up situations (for
     // example while another process is switching the file to WAL), because waiting there could deadlock. So the
@@ -59,6 +61,7 @@ export class SqliteStore implements SpendStore {
   }
   private initialise() {
     this.db.exec("PRAGMA busy_timeout = 5000");
+    this.db.exec("PRAGMA synchronous = FULL");
     // Reading the mode needs no lock; only switch when the file is not in WAL yet.
     const mode = (this.db.prepare("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode;
     if (mode.toLowerCase() !== "wal") this.db.exec("PRAGMA journal_mode = WAL");
@@ -213,6 +216,22 @@ export class SqliteStore implements SpendStore {
     return rec;
   }
   atomically<T>(fn: (tx: StoreTx) => T): T {
+    return this.transaction(fn, false);
+  }
+  snapshot<T>(fn: (tx: StoreReadTx) => T): T {
+    return this.transaction(
+      (tx) =>
+        fn({
+          get: (id) => tx.get(id),
+          since: (ms) => tx.since(ms),
+          outstanding: () => tx.outstanding!(),
+          settledTotal: (network, asset) => tx.settledTotal(network, asset),
+          isKnownPayee: (payee) => tx.isKnownPayee(payee),
+        }),
+      true,
+    );
+  }
+  private transaction<T>(fn: (tx: StoreTx) => T, readOnly: boolean): T {
     const db = this.db;
     // A payment is added to the running totals exactly once, inside the transaction that makes it settled.
     const settle = (r: SpendRecord) => {
@@ -279,7 +298,7 @@ export class SqliteStore implements SpendStore {
       outstanding: () => this.q.outstanding.all().map((r) => this.row(r)),
       since: (ms) => this.q.since.all(ms).map((r) => this.row(r)),
     };
-    db.exec("BEGIN IMMEDIATE");
+    db.exec(readOnly ? "BEGIN" : "BEGIN IMMEDIATE");
     try {
       const out = runStoreTransaction(fn, tx);
       db.exec("COMMIT");

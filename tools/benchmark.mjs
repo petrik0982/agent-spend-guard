@@ -1,0 +1,165 @@
+// Offline, deterministic signer admission benchmark. No network, real keys, or signatures.
+// Run after npm run build. Each invocation uses disposable data, never a supplied operator DB.
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir, cpus, platform, arch } from "node:os";
+import { join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { MemoryStore } from "../dist/index.js";
+import { SqliteStore } from "../dist/store-sqlite.js";
+import { SignerService, sha256Hex } from "../dist/signer/index.js";
+
+function bound(name, fallback, high) {
+  const n = Number(process.env[name] ?? fallback);
+  if (!Number.isSafeInteger(n) || n < 1 || n > high) throw new Error(`${name} must be an integer from 1 to ${high}`);
+  return n;
+}
+const rows = bound("ASG_BENCH_ROWS", 1000, 1_000_000);
+const agents = bound("ASG_BENCH_AGENTS", 10, 100);
+const concurrency = bound("ASG_BENCH_CONCURRENCY", 10, 100);
+const runs = bound("ASG_BENCH_RUNS", 100, 10_000);
+const storeKinds = (process.env.ASG_BENCH_STORES ?? "memory,sqlite").split(",");
+if (storeKinds.some((s) => s !== "memory" && s !== "sqlite")) throw new Error("ASG_BENCH_STORES must contain only memory,sqlite");
+const now = 1_800_000_000_000;
+const addr = (ch) => "0x" + ch.repeat(40);
+const payer = addr("1");
+const payee = addr("2");
+const asset = addr("3");
+const nonce = (i) => "0x" + i.toString(16).padStart(64, "0");
+const signature = "0x" + "ab".repeat(65);
+const policy = {
+  assets: [
+    {
+      network: "eip155:84532",
+      asset,
+      symbol: "UNIT",
+      decimals: 0,
+      maxPerPayment: "1",
+      dailyBudget: String(rows + runs + 1),
+      totalBudget: String(rows + runs + 1),
+    },
+  ],
+  allowedPayTo: [payee],
+  maxPaymentsPerMinute: rows + runs + 1,
+  duplicateWindowSeconds: 0,
+};
+const field = (name, type) => ({ name, type });
+const typed = (i) => ({
+  domain: { name: "Mock token", version: "1", chainId: 84532, verifyingContract: asset },
+  types: {
+    TransferWithAuthorization: [
+      field("from", "address"),
+      field("to", "address"),
+      field("value", "uint256"),
+      field("validAfter", "uint256"),
+      field("validBefore", "uint256"),
+      field("nonce", "bytes32"),
+    ],
+  },
+  primaryType: "TransferWithAuthorization",
+  message: {
+    from: payer,
+    to: payee,
+    value: "1",
+    validAfter: String(now / 1000 - 1),
+    validBefore: String(now / 1000 + 60),
+    nonce: nonce(i),
+  },
+});
+const round = (n) => Number(n.toFixed(3));
+for (const kind of storeKinds) {
+  const dir = mkdtempSync(join(tmpdir(), "asg-bench-"));
+  const path = join(dir, "ledger.db");
+  const t0 = performance.now();
+  const store = kind === "memory" ? new MemoryStore() : new SqliteStore(path);
+  const openMs = performance.now() - t0;
+  try {
+    const seedStart = performance.now();
+    // Batches limit the undo log and WAL burst. Old signed rows still affect lifetime caps.
+    for (let base = 0; base < rows; base += 1000)
+      store.atomically((tx) => {
+        for (let i = base; i < Math.min(base + 1000, rows); i++) {
+          const createdAt = now - (i % 2 ? 86_400_000 * 2 : 120_000);
+          tx.insert({
+            id: nonce(i),
+            createdAt,
+            expiresAt: createdAt + 60_000,
+            state: "signed",
+            network: "eip155:84532",
+            asset,
+            amount: "1",
+            payTo: payee,
+            scheme: "exact",
+            host: "a" + (i % agents),
+            url: "agent:a" + (i % agents),
+            payer,
+            nonce: nonce(i),
+          });
+        }
+      });
+    const seedMs = performance.now() - seedStart;
+    const serviceStart = performance.now();
+    const service = new SignerService({
+      account: { address: payer, signTypedData: () => Promise.resolve(signature) },
+      now: () => now,
+      store,
+      adminTokenSha256: sha256Hex("benchmark-admin"),
+      agents: Object.fromEntries(
+        Array.from({ length: agents }, (_, i) => ["a" + i, { tokenSha256: sha256Hex("benchmark-agent-" + i), policy }]),
+      ),
+      walletPolicy: policy,
+    });
+    const startMs = performance.now() - serviceStart;
+    const timings = [];
+    const cpuStart = process.cpuUsage();
+    const before = performance.now();
+    for (let base = 0; base < runs; base += concurrency) {
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, runs - base) }, async (_, offset) => {
+          const i = base + offset;
+          const start = performance.now();
+          await service.signTypedData("a" + (i % agents), typed(rows + i));
+          timings.push(performance.now() - start);
+        }),
+      );
+    }
+    const elapsed = performance.now() - before;
+    const cpu = process.cpuUsage(cpuStart);
+    timings.sort((a, b) => a - b);
+    const p = (n) => round(timings[Math.max(0, Math.ceil(timings.length * n) - 1)]);
+    const count = store.atomically((tx) => tx.since(0).length);
+    if (count !== rows + runs) throw new Error("benchmark ledger conservation failed");
+    const diskBytes = readdirSync(dir).reduce((s, name) => s + statSync(join(dir, name)).size, 0);
+    const snapshotStart = performance.now();
+    const stats = service.stats();
+    const snapshotMs = performance.now() - snapshotStart;
+    if (stats.wallet.assets[0].signed24h !== String(Math.floor(rows / 2) + (rows % 2) + runs)) throw new Error("benchmark stats mismatch");
+    console.log(
+      JSON.stringify({
+        store: kind,
+        node: process.version,
+        platform: platform(),
+        arch: arch(),
+        logicalCpus: cpus().length,
+        historyRows: rows,
+        agents,
+        concurrency,
+        samples: timings.length,
+        openMs: round(openMs),
+        seedMs: round(seedMs),
+        startMs: round(startMs),
+        p50Ms: p(0.5),
+        p95Ms: p(0.95),
+        p99Ms: p(0.99),
+        maxMs: p(1),
+        admissionsPerSec: round(runs / (elapsed / 1000)),
+        cpuMs: round((cpu.user + cpu.system) / 1000),
+        rssBytes: process.memoryUsage().rss,
+        diskBytes,
+        statsMs: round(snapshotMs),
+      }),
+    );
+  } finally {
+    store.close?.();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
