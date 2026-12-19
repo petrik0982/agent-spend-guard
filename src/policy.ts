@@ -96,6 +96,8 @@ export function assertKnownKeys(obj: object, allowed: readonly string[], where: 
 }
 
 /** Validate a policy and fill defaults. Throws on anything ambiguous: a guard that misreads its config must not start. */
+const EVM_ADDRESS = /^0[xX][0-9a-fA-F]{40}$/;
+
 export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
   if (!p || !Array.isArray(p.assets) || p.assets.length === 0) {
     throw new Error("policy.assets must list at least one allowed asset");
@@ -110,6 +112,15 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
       if (a[k] !== undefined && parseAtomic(a[k]) === null)
         throw new Error(`policy asset ${a.symbol}: ${k} must be an atomic-unit integer string`);
     }
+    // Addresses are compared after lower-casing, which is right for EVM (hex) and wrong for chains whose addresses are
+    // case-sensitive (Solana's base58: two different accounts could collapse into one). Until a namespace has its own
+    // normalization it is refused instead of being handled wrongly. A typo is caught here too, not at the first payment.
+    if (typeof a.network !== "string" || !/^eip155:[1-9][0-9]{0,17}$/.test(a.network))
+      throw new Error(
+        `policy asset ${a.symbol}: network must be an EVM chain id like "eip155:8453"; other chain families are not supported yet`,
+      );
+    if (typeof a.asset !== "string" || !EVM_ADDRESS.test(a.asset))
+      throw new Error(`policy asset ${a.symbol}: asset must be a 0x address of 40 hex digits`);
     if (!Number.isInteger(a.decimals) || a.decimals < 0 || a.decimals > 36) throw new Error(`policy asset ${a.symbol}: bad decimals`);
     if (a.usdPegged !== undefined && typeof a.usdPegged !== "boolean")
       throw new Error(`policy asset ${a.symbol}: usdPegged must be true or false`);
@@ -129,7 +140,14 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
     if (!Number.isFinite(x) || x < min) throw new Error(`policy.${name} must be a number >= ${min}`);
     return x;
   };
-  const lower = (l?: string[]) => (l ? l.map((s) => s.toLowerCase()) : undefined);
+  const lower = (l: string[] | undefined, name: string) => {
+    if (!l) return undefined;
+    for (const x of l) {
+      if (typeof x !== "string" || !EVM_ADDRESS.test(x))
+        throw new Error(`policy.${name}: "${String(x).slice(0, 60)}" is not a 0x address of 40 hex digits`);
+    }
+    return l.map((x) => x.toLowerCase());
+  };
   const hosts = (l?: string[]) => (l ? l.map(normalizePattern) : undefined);
   const out: ResolvedPolicy = {
     assets: p.assets.map((a) => ({ ...a, asset: a.asset.toLowerCase() })),
@@ -144,8 +162,8 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
   };
   const ah = hosts(p.allowedHosts),
     bh = hosts(p.blockedHosts),
-    ap = lower(p.allowedPayTo),
-    bp = lower(p.blockedPayTo);
+    ap = lower(p.allowedPayTo, "allowedPayTo"),
+    bp = lower(p.blockedPayTo, "blockedPayTo");
   if (ah) out.allowedHosts = ah;
   if (bh) out.blockedHosts = bh;
   if (ap) out.allowedPayTo = ap;

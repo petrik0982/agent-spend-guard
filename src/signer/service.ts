@@ -324,6 +324,10 @@ export class SignerService {
         scheme: "exact",
         host: agentId,
         url: `agent:${agentId}`,
+        // the facts a chain check needs to find this signature again (the id is the nonce too, kept here as a column of its own)
+        nonce: p.nonce,
+        payer: p.from,
+        validUntil: Number(p.validBefore) * 1000,
       });
       return undefined;
     });
