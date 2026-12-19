@@ -16,7 +16,7 @@
       }
     },
     "money-audit-store": {
-      "files": ["src/audit.ts", "src/money.ts", "src/store-sqlite.ts", "src/store.ts"],
+      "files": ["src/audit.ts", "src/money.ts", "src/store-sqlite.ts", "src/store.ts", "src/sqlite-statement.ts"],
       "counts": {
         "CompileError": 322,
         "Killed": 514,

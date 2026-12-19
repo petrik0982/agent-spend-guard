@@ -12,7 +12,8 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { prepareSql } from "../src/sqlite-statement.js";
 import { SqliteStore } from "../src/store-sqlite.js";
 import type { SpendRecord } from "../src/types.js";
 
@@ -80,6 +81,30 @@ function legacyFile(path: string, rows = 2) {
     );
   db.close();
 }
+
+describe("native statement boundary", () => {
+  it.each(["", " \t\n"])("rejects blank SQL before native prepare: %j", (sql) => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      // A guard-removal mutant must fail an assertion, not send a blank statement to older native SQLite.
+      const prepare = vi.spyOn(db, "prepare").mockImplementation(() => {
+        throw new Error("native prepare must not receive blank SQL");
+      });
+      expect(() => prepareSql(db, sql)).toThrow("empty SQLite statement");
+      expect(prepare).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
+  it("uses the actual SQLite statement and preserves bound parameters", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      expect(prepareSql(db, "SELECT ? AS amount").get("9007199254740993")).toMatchObject({ amount: "9007199254740993" });
+    } finally {
+      db.close();
+    }
+  });
+});
 
 describe("schema version", () => {
   it("a new file is stamped with the current version", () => {

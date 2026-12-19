@@ -67,3 +67,13 @@ Node 24.24.0 Linux x64, 47 files, 809 tests passed. Statements 96.08%, branches 
 functions 96.86%, lines 97.51%. The existing thresholds are unchanged. Separate Node test
 runner: four mutation-report gate tests passed. See MUTATION-LEDGER.md and AUDIT3-STATUS.md
 for the original measured full campaign, replay subset, and pending external checks.
+
+
+## P6.2 SQLite statement boundary follow-up (2026-12-19)
+
+Node 24.24.0 Linux x64: 47 files / 812 tests passed; statements 96.09%, branches 92.58%,
+functions 96.87%, lines 97.51%. Five separate mutation-report gate tests passed. Coverage floors
+are unchanged. With FC_SEED=20261219 and FC_RUNS=1000, 21 independent specification tests passed
+(12,053 mixed-history steps per backend); 29/29 targeted mutants were killed. The replay of the
+three native crash variants and the owner-supplied failed report are documented in MUTATION-LEDGER.md.
+These results are not the full Node 22 Stryker matrix.

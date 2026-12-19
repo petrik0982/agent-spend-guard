@@ -205,9 +205,9 @@ file reapply WAL. Retain the explicit production controls; do not add meaningles
 The eight module floors are the exact observed ratios in tools/mutation-baseline.json (including killed-only
 and uncovered fractions). The gate rejects a drop in either score, increased uncovered fraction, a shrunk
 mutant inventory, missing/stale source, duplicate or unsupported statuses and unexpected runtime errors.
-The only narrowly recognized runtime errors are the two original empty flag-query SIGSEGV cases, by exact
-source span, replacement and status reason; they are still excluded from numerator and denominator and
-reported. A changed toolchain or an intentional refactor that reduces inventory needs a fresh reviewed
+At the time of P6.2, the only narrowly recognized runtime errors were the two original empty flag-query SIGSEGV cases, by exact
+source span, replacement and status reason; they were excluded from numerator and denominator and
+reported. That exception has since been removed (see the follow-up below). A changed toolchain or an intentional refactor that reduces inventory needs a fresh reviewed
 baseline update, never a silent downgrade. No fixed 90% break threshold yet: 90%+ remains the product goal,
 but imposing it before a measured fresh campaign would fail known baselines without showing what changed.
 The generic Stryker threshold remains unset because the stricter per-group postprocessor is authoritative.
@@ -225,3 +225,28 @@ The same positive contract now covers direct bigint and string input, independen
 exactly one provider invocation. M-KMS-CANONICAL-INTEGERS deliberately removes nonzero bigint acceptance
 and is killed by both named positive assertions; all 28 targeted mutants passed on the final candidate.
 This does not replace the next full eight-group campaign or the actual AWS qualification.
+
+
+### P6.2 follow-up: native SQLite statement boundary
+
+Owner run 50503618809 at 16296a36da648f53b14def5cef0c29d2c406c420 passed seven groups. The supplied
+money-audit-store JSON report contained 1,055 mutants: 529 killed, 15 timeouts, 144 survivors, 42 uncovered,
+322 compile errors and 3 runtime errors. The detected score improved from 72.78% to 74.52%, but the group
+correctly failed its gate: a third native SIGSEGV appeared and the valid inventory fell from 731 to 730.
+The old flag INSERT/DELETE empty-string mutants (IDs 787 and 788) were joined by ID 810, which empties the
+pruning SELECT. These are crashes of mutated code, not normal production failures or assertion kills.
+
+The shared internal `prepareSql` rejects blank or whitespace-only SQL before `DatabaseSync.prepare`.
+Both SqliteStore and SignerLedger use it at every prepared-statement creation, including migrations and
+pruning. No SQL, schema, transaction, public contract or runtime dependency is changed. It is a narrow
+programming-error guard, not a general SQL parser or an SQL-injection defence. Replaying all three exact
+empty-query variants on Node 24.24.0 produced the deliberate JavaScript error before the native call.
+The new boundary test intercepts the native method, so a guard-removal mutant cannot crash the test
+worker; it also verifies a real statement with a bound arbitrary-precision decimal string.
+
+M-SQLITE-EMPTY-STATEMENT is killed by the named boundary regression. The full matrix includes the new
+internal module, retains all original per-file and group minimums, and rejects **every** RuntimeError with
+no exception. The gate fixture verifies the positive path with a full synthetic baseline inventory plus
+the new module, then rejects the very same previously allowed empty-query crash. The fixture is not a
+substitute for an actual report. The prior measured floors remain unchanged. New fresh Linux/Node 22
+CI evidence on this exact commit is required for release, including the unchanged inventory and all eight gates.

@@ -67,3 +67,15 @@ secret. Combine the options in one mapping, preserving full-history checkout and
 persistence. A strict CI-only YAML checker rejects duplicate mapping keys and invalid YAML across workflow
 files; the original published broken file fails, the six fixed workflow files pass. The checker is not a full
 GitHub Actions semantic validator. Fresh GitHub evidence is required at the corrected candidate SHA.
+
+
+### P6.2 SQLite statement safety follow-up
+
+The next owner Stryker campaign passed seven groups but money-audit-store failed on a new empty-SQL
+native crash. The shared statement-preparation boundary rejects blank SQL, all original score and inventory
+floors remain fixed, and every RuntimeError now fails the gate (including former exceptions).
+Local evidence: 812 tests, five report-gate tests, 21 extended specification tests, 29/29 targeted mutants,
+mock attack suite, lint, format, typecheck and build passed on Node 24.24.0. All three original crash mutants
+were replayed separately and rejected before reaching native SQLite. See [MUTATION-LEDGER.md](MUTATION-LEDGER.md)
+for the failed report and scope of the repair. Fresh CI on the follow-up SHA, scan and real KMS qualification
+remain mandatory; do not interpret this repair as successful release acceptance or an independent audit.

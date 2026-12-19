@@ -1,5 +1,6 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { SignerLedger } from "./signer-ledger.js";
+import { prepareSql } from "./sqlite-statement.js";
 import { DAY_MS } from "./policy.js";
 import { mayUpdate, runStoreTransaction, type SpendStore, type StoreReadTx, type StoreTx } from "./store.js";
 import type { SpendRecord } from "./types.js";
@@ -69,7 +70,7 @@ export class SqliteStore implements SpendStore {
     this.db.exec("PRAGMA busy_timeout = 5000");
     this.db.exec("PRAGMA synchronous = FULL");
     // Reading the mode needs no lock; only switch when the file is not in WAL yet.
-    const mode = (this.db.prepare("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode;
+    const mode = (prepareSql(this.db, "PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode;
     if (mode.toLowerCase() !== "wal") this.db.exec("PRAGMA journal_mode = WAL");
     this.migrate();
   }
@@ -81,7 +82,7 @@ export class SqliteStore implements SpendStore {
    * opening one old file together migrate it exactly once.
    */
   private migrate() {
-    const version = () => Number((this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+    const version = () => Number((prepareSql(this.db, "PRAGMA user_version").get() as { user_version: number }).user_version);
     const tooNew = (v: number) =>
       new Error(
         `${this.path} uses store schema version ${v}, but this version of the package only understands up to ${SCHEMA_VERSION}. Upgrade the package; it is not safe to open this file with older code.`,
@@ -108,7 +109,7 @@ export class SqliteStore implements SpendStore {
       if (v < 2) {
         // v2: the facts a chain check needs (nonce, payer, validity), and running totals so that a lifetime budget and the
         // "new recipient" rule no longer read the whole history. The totals are filled from the settled rows that exist now.
-        const cols = (this.db.prepare("PRAGMA table_info(spends)").all() as Array<{ name: string }>).map((c) => c.name);
+        const cols = (prepareSql(this.db, "PRAGMA table_info(spends)").all() as Array<{ name: string }>).map((c) => c.name);
         for (const [name, type] of [
           ["nonce", "TEXT"],
           ["payer", "TEXT"],
@@ -122,17 +123,21 @@ export class SqliteStore implements SpendStore {
           CREATE INDEX IF NOT EXISTS spends_state ON spends(state);
         `);
         const sums = new Map<string, { network: string; asset: string; sum: bigint }>();
-        for (const r of this.db.prepare("SELECT network, asset, amount, pay_to FROM spends WHERE state='settled'").all() as Array<
+        for (const r of prepareSql(this.db, "SELECT network, asset, amount, pay_to FROM spends WHERE state='settled'").all() as Array<
           Record<string, string>
         >) {
           const k = `${r.network}|${String(r.asset).toLowerCase()}`;
           const e = sums.get(k) ?? { network: String(r.network), asset: String(r.asset).toLowerCase(), sum: 0n };
           e.sum += BigInt(String(r.amount));
           sums.set(k, e);
-          this.db.prepare("INSERT OR IGNORE INTO payees(pay_to) VALUES (?)").run(String(r.pay_to).toLowerCase());
+          prepareSql(this.db, "INSERT OR IGNORE INTO payees(pay_to) VALUES (?)").run(String(r.pay_to).toLowerCase());
         }
         for (const e of sums.values())
-          this.db.prepare("INSERT OR REPLACE INTO totals(network, asset, amount) VALUES (?,?,?)").run(e.network, e.asset, e.sum.toString());
+          prepareSql(this.db, "INSERT OR REPLACE INTO totals(network, asset, amount) VALUES (?,?,?)").run(
+            e.network,
+            e.asset,
+            e.sum.toString(),
+          );
       }
       if (v < 3) {
         // Old versions expired reservations without knowing whether a key operation had completed.
@@ -153,7 +158,7 @@ export class SqliteStore implements SpendStore {
   }
 
   private prepare() {
-    const p = (sql: string) => this.db.prepare(sql);
+    const p = (sql: string) => prepareSql(this.db, sql);
     this.q = {
       insert: p(
         "INSERT INTO spends (id, created_at, expires_at, state, network, asset, amount, pay_to, scheme, host, url, tx_hash, nonce, payer, valid_until) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -195,13 +200,15 @@ export class SqliteStore implements SpendStore {
         this.db.exec("COMMIT");
         return 0;
       }
-      for (const row of this.db
-        .prepare("SELECT * FROM spends WHERE created_at < ? AND expires_at < ? AND state='settled'")
-        .iterate(cutoff, cutoff))
+      for (const row of prepareSql(this.db, "SELECT * FROM spends WHERE created_at < ? AND expires_at < ? AND state='settled'").iterate(
+        cutoff,
+        cutoff,
+      ))
         this.signerLedger.change(this.row(row), -1n);
-      const r = this.db
-        .prepare("DELETE FROM spends WHERE created_at < ? AND expires_at < ? AND state NOT IN ('signed','disputed','signing','ambiguous')")
-        .run(cutoff, cutoff);
+      const r = prepareSql(
+        this.db,
+        "DELETE FROM spends WHERE created_at < ? AND expires_at < ? AND state NOT IN ('signed','disputed','signing','ambiguous')",
+      ).run(cutoff, cutoff);
       this.db.exec("COMMIT");
       return Number(r.changes);
     } catch (e) {

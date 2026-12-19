@@ -9,21 +9,7 @@ const valid = (c) => n(c, "Killed") + n(c, "Timeout") + n(c, "Survived") + n(c, 
 const detected = (c) => n(c, "Killed") + n(c, "Timeout");
 const percent = (a, b) => ((100 * a) / b).toFixed(2);
 
-// The two native crashes actually observed in the original report are not assertion kills.
-// Identify by file, exact source span and replacement, not unstable Stryker mutant IDs or a blanket count waiver.
-const knownEmptySql = new Set([
-  '"INSERT INTO flags(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"',
-  '"DELETE FROM flags WHERE key=?"',
-]);
-function sourceSpan(source, location) {
-  const lines = source.split("\n");
-  const { start, end } = location;
-  return lines
-    .slice(start.line - 1, end.line)
-    .map((line, i, a) => line.slice(i === 0 ? start.column - 1 : 0, i === a.length - 1 ? end.column - 1 : undefined))
-    .join("\n");
-}
-
+// Empty SQL is now rejected at the native boundary. Runtime errors are never accepted by the gate.
 export function evaluateMutationReport(report, group, sourceReader = (file) => readFileSync(file, "utf8")) {
   const expected = group === undefined ? undefined : baseline.groups[group];
   if (group !== undefined && !expected) throw new Error("unknown mutation group: " + group);
@@ -38,33 +24,19 @@ export function evaluateMutationReport(report, group, sourceReader = (file) => r
   )
     throw new Error("unexpected or missing source file in mutation inventory");
   const counts = {},
-    errors = [],
-    recognizedCrashes = new Set();
+    errors = [];
   for (const [file, { source, mutants }] of Object.entries(report.files)) {
     if (typeof source !== "string" || !Array.isArray(mutants) || !mutants.length) throw new Error("invalid or empty mutants for " + file);
     if (expected && mutants.length < (expected.minMutantsByFile[file] ?? 0)) errors.push("mutation inventory shrank: " + file);
     if (expected && sourceReader(file) !== source) throw new Error("stale or substituted mutation source: " + file);
     const ids = new Set();
     for (const mutant of mutants) {
-      const { status, id, location, mutatorName, replacement, statusReason } = mutant;
+      const { status, id } = mutant;
       if (typeof id !== "string" || ids.has(id) || !statuses.has(status))
         throw new Error("invalid, duplicate or unreported mutant in " + file);
       ids.add(id);
       counts[status] = n(counts, status) + 1;
-      if (status === "RuntimeError" && expected) {
-        const span = sourceSpan(source, location);
-        if (
-          group !== "money-audit-store" ||
-          file !== "src/store-sqlite.ts" ||
-          mutatorName !== "StringLiteral" ||
-          replacement !== '""' ||
-          !knownEmptySql.has(span) ||
-          recognizedCrashes.has(span) ||
-          !statusReason?.includes("SIGSEGV")
-        )
-          errors.push("unexpected runtime error: " + file + "#" + id);
-        else recognizedCrashes.add(span);
-      }
+      if (status === "RuntimeError" && expected) errors.push("runtime error: " + file + "#" + id);
     }
   }
   const denominator = valid(counts);
@@ -77,7 +49,6 @@ export function evaluateMutationReport(report, group, sourceReader = (file) => r
     if (detected(counts) * baseValid < detected(before) * denominator) errors.push("detected score below baseline");
     if (n(counts, "Killed") * baseValid < n(before, "Killed") * denominator) errors.push("assertion-killed score below baseline");
     if (n(counts, "NoCoverage") * baseValid > n(before, "NoCoverage") * denominator) errors.push("uncovered fraction above baseline");
-    if (n(counts, "RuntimeError") > n(before, "RuntimeError")) errors.push("new runtime errors");
   }
   return {
     sha: process.env.GITHUB_SHA ?? "local",
@@ -87,7 +58,6 @@ export function evaluateMutationReport(report, group, sourceReader = (file) => r
     valid: denominator,
     score: percent(detected(counts), denominator),
     killedOnly: percent(n(counts, "Killed"), denominator),
-    knownRuntimeErrors: recognizedCrashes.size,
     passed: errors.length === 0,
     errors,
   };

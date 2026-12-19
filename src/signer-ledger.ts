@@ -1,4 +1,5 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { prepareSql } from "./sqlite-statement.js";
 import { DAY_MS, toUsdMicro, type HistoryMetrics, type ResolvedPolicy } from "./policy.js";
 import type { SignerExposure } from "./store.js";
 import type { PaymentInput, SpendRecord } from "./types.js";
@@ -28,8 +29,9 @@ export class SignerLedger {
   private write: StatementSync;
   private queries = new Map<string, StatementSync>();
   constructor(private readonly db: DatabaseSync) {
-    this.read = db.prepare("SELECT amount FROM signer_totals WHERE network=? AND asset=? AND host=? AND state=? AND bucket=?");
-    this.write = db.prepare(
+    this.read = prepareSql(db, "SELECT amount FROM signer_totals WHERE network=? AND asset=? AND host=? AND state=? AND bucket=?");
+    this.write = prepareSql(
+      db,
       "INSERT INTO signer_totals VALUES (?,?,?,?,?,?) ON CONFLICT(network,asset,host,state,bucket) DO UPDATE SET amount=excluded.amount",
     );
   }
@@ -46,9 +48,10 @@ export class SignerLedger {
       CREATE INDEX spends_duplicate ON spends(network,lower(asset),lower(pay_to),amount,created_at);
     `);
     const ledger = new SignerLedger(db);
-    for (const r of db
-      .prepare("SELECT network, asset, host, state, amount, created_at FROM spends WHERE state IN ('signed','settled')")
-      .iterate()) {
+    for (const r of prepareSql(
+      db,
+      "SELECT network, asset, host, state, amount, created_at FROM spends WHERE state IN ('signed','settled')",
+    ).iterate()) {
       ledger.change(
         {
           network: String(r.network),
@@ -76,7 +79,7 @@ export class SignerLedger {
   private statement(sql: string) {
     let p = this.queries.get(sql);
     if (!p) {
-      p = this.db.prepare(sql);
+      p = prepareSql(this.db, sql);
       this.queries.set(sql, p);
     }
     return p;

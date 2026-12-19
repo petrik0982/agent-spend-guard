@@ -13,6 +13,14 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mutations = [
   {
+    id: "M-SQLITE-EMPTY-STATEMENT",
+    file: "src/sqlite-statement.ts",
+    before: 'if (!sql.trim()) throw new Error("empty SQLite statement");',
+    after: 'if (false) throw new Error("empty SQLite statement");',
+    test: "test/sqlite-migrations.test.ts",
+    expected: "rejects blank SQL before native prepare",
+  },
+  {
     id: "M-PROJECTION-LIFETIME",
     file: "src/signer-ledger.ts",
     before: "lifetime: forever.signed + forever.settled + outstanding + expiringTotal",
