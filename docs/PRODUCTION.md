@@ -39,3 +39,23 @@ shared finalized timestamp is strictly beyond expiry plus grace. Two endpoints o
 are not independent; the verifier cannot establish provider ownership, detect coordinated false data,
 or cancel a transport already in flight. Configure transport timeouts, restricted egress and independent
 chain checks. Generated mock reorg/outage tests are not a live multi-provider qualification.
+
+### Certificate-to-principal binding and rotation (P15)
+
+In addition to CA validation and bearer tokens, optionally configure `tls.clientPins` as a map of
+`agent:<id>` or `role:<admin|halt|stats>` to 1–4 SHA-256 leaf certificate fingerprints (64 hex
+characters, no colons). Every protected route then requires both the matching bearer token and the
+authorized TLS peer's exact leaf. Unlisted principals are denied. The parser rejects sharing a pin
+between identities; no forwarded certificate header is trusted. Readiness and liveness still expose
+only their minimal status over the mTLS transport. In JSON configuration, add
+`tls.clientCrlFile` (optional PEM CRL) with `tls.clientCaFile`. Programmatic configuration accepts
+`clientCrl`. Use an external managed CA/PKI; do not use shipped test fixture keys.
+
+Rotate while halted: stage the replacement certificate and pin alongside the old one, verify the
+new credential on an isolated listener, cut over, then remove the old pin and restart all listeners
+so old connections and TLS sessions are closed. For compromise, halt signing and close the old
+listeners immediately, refresh CRL and pins, rotate bearer tokens, and independently verify denial
+before resumption. Revocation is not instantaneous across running processes; automation belongs
+to the deployment PKI and orchestrator, and must be qualified there. Existing CA-only configurations
+retain their prior behavior; high-risk deployments should opt into binding. No automatic issuance,
+live CRL download or CA rotation service is supplied by the library.

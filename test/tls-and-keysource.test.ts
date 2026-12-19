@@ -18,7 +18,7 @@
  */
 import { transferAuthorizationFields } from "./support/typed-data.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { randomBytes } from "node:crypto";
+import { randomBytes, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -147,6 +147,42 @@ describe("mutual TLS", () => {
     });
     expect((await signer.signTypedData(typed())).length).toBe(132);
   });
+  it("binds a trusted leaf to the bearer principal, supports overlap, and denies removed pins", async () => {
+    const current = new X509Certificate(fx("client.pem")).fingerprint256.replaceAll(":", "");
+    const replacement = "f".repeat(64);
+    const pins = { "agent:a": [current, replacement], "role:admin": ["e".repeat(64)] };
+    const url = await serve({ ...mtls(), clientPins: pins });
+    const tls = { ca: fx("ca.pem"), cert: fx("client.pem"), key: fx("client.key.pem") };
+    pins["agent:a"] = [replacement]; // running listener has immutable identity snapshot
+    expect((await createRemoteSigner({ url, token: TOKEN, tls })).address).toBe(account.address);
+    const { request } = await import("node:https");
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const r = request(url + "/v1/stats", { ...tls, headers: { authorization: "Bearer " + ADMIN } }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+      r.on("error", reject);
+      r.end();
+    });
+    expect(status).toBe(403); // same trusted CA, wrong principal
+    const rotated = await serve({ ...mtls(), clientPins: pins });
+    await expect(createRemoteSigner({ url: rotated, token: TOKEN, tls })).rejects.toThrow(/FORBIDDEN/);
+  });
+
+  it("rejects malformed, shared, empty and non-mTLS pin configurations", () => {
+    const first = "a".repeat(64);
+    for (const pins of [
+      {},
+      { "agent:a": [] },
+      { wrong: [first] },
+      { "agent:a": ["abc"] },
+      { "agent:a": [first], "role:admin": [first.toUpperCase()] },
+    ]) {
+      expect(() => createSignerServer(service(), { tls: { ...mtls(), clientPins: pins } })).toThrow();
+    }
+    expect(() => createSignerServer(service(), { tls: { ...serverTls(), clientPins: { "agent:a": [first] } } })).toThrow(/mutual TLS/);
+  });
+
   it("a client without a certificate is dropped in the handshake", async () => {
     const url = await serve(mtls());
     await expect(createRemoteSigner({ url, token: TOKEN, tls: { ca: fx("ca.pem") } })).rejects.toThrow();

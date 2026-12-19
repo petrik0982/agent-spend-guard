@@ -1,3 +1,4 @@
+import { parseClientPins } from "./server.js";
 import { assertKnownKeys } from "../policy.js";
 import type { SignerAgent, SignerPolicy } from "./service.js";
 
@@ -13,7 +14,7 @@ export interface SignerConfig {
   auditMaxBytes?: number;
   killSwitchFile?: string;
   /** Serve HTTPS. Paths to PEM files; `clientCaFile` additionally demands a client certificate signed by that CA (mutual TLS). */
-  tls?: { certFile: string; keyFile: string; clientCaFile?: string };
+  tls?: { certFile: string; keyFile: string; clientCaFile?: string; clientPins?: Record<string, string[]>; clientCrlFile?: string };
   /** Accept a plaintext key on a main network. See key-source.ts. */
   acknowledgePlaintextKeyOnMainnet?: boolean;
   adminTokenSha256: string | string[];
@@ -47,7 +48,7 @@ const TOP_KEYS = [
   "walletPolicy",
 ] as const;
 const LISTEN_KEYS = ["host", "port"] as const;
-const TLS_KEYS = ["certFile", "keyFile", "clientCaFile"] as const;
+const TLS_KEYS = ["certFile", "keyFile", "clientCaFile", "clientPins", "clientCrlFile"] as const;
 
 /**
  * Turn the parsed JSON file into a typed config, or throw one readable error. Audit items P3 and P4.
@@ -128,7 +129,13 @@ export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig
     }
     if (t.clientCaFile !== undefined && (typeof t.clientCaFile !== "string" || t.clientCaFile === ""))
       throw new Error("config.tls.clientCaFile must be a path");
+    if (t.clientCrlFile !== undefined && (typeof t.clientCrlFile !== "string" || t.clientCrlFile === ""))
+      throw new Error("config.tls.clientCrlFile must be a path");
+    if ((t.clientPins !== undefined || t.clientCrlFile !== undefined) && !t.clientCaFile)
+      throw new Error("config.tls client pins and CRL require clientCaFile");
     tls = {
+      ...(t.clientPins !== undefined ? { clientPins: parseClientPins(t.clientPins) } : {}),
+      ...(t.clientCrlFile ? { clientCrlFile: t.clientCrlFile } : {}),
       certFile: t.certFile as string,
       keyFile: t.keyFile as string,
       ...(t.clientCaFile ? { clientCaFile: t.clientCaFile } : {}),

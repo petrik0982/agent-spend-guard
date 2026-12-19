@@ -137,6 +137,8 @@ if (cmd === "keygen") {
         cert: readFileSync(cfg.tls.certFile),
         key: readFileSync(cfg.tls.keyFile),
         ...(cfg.tls.clientCaFile ? { clientCa: readFileSync(cfg.tls.clientCaFile) } : {}),
+        ...(cfg.tls.clientPins ? { clientPins: cfg.tls.clientPins } : {}),
+        ...(cfg.tls.clientCrlFile ? { clientCrl: readFileSync(cfg.tls.clientCrlFile) } : {}),
       };
     } catch (e) {
       console.error(`${cfgPath}: cannot read the TLS files: ${e instanceof Error ? e.message : String(e)}`);

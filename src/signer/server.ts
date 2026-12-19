@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createServer as createTlsServer, type Server as TlsServer } from "node:https";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import { TLSSocket } from "node:tls";
 import type { SignerService } from "./service.js";
 import { SignerDenied } from "./typed-data.js";
 
@@ -34,6 +35,33 @@ export interface SignerTlsOptions {
    * signed by it is dropped during the handshake, before any HTTP is read (mutual TLS). The bearer token is still required.
    */
   clientCa?: string | Buffer;
+  /** Opt-in leaf SHA256 pins by agent:<id> or role:<admin|halt|stats>. Unlisted principals are denied. */
+  clientPins?: Record<string, string[]>;
+  /** PEM CRL from the trusted PKI. Refresh by replacing the listener during controlled rotation. */
+  clientCrl?: string | Buffer;
+}
+
+/** Shared strict parser for programmatic and JSON configuration. The return value is detached. */
+export function parseClientPins(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).length === 0)
+    throw new Error("clientPins must be a non-empty principal map");
+  const seen = new Set<string>();
+  return Object.fromEntries(
+    Object.entries(raw).map(([principal, pins]) => {
+      if (!/^(agent:[a-zA-Z0-9_.-]{1,64}|role:(admin|halt|stats))$/.test(principal)) throw new Error("invalid clientPins principal");
+      if (!Array.isArray(pins) || pins.length < 1 || pins.length > 4)
+        throw new Error("clientPins requires 1..4 certificate fingerprints per principal");
+      const values: string[] = [];
+      for (const pin of pins as unknown[]) {
+        if (typeof pin !== "string" || !/^[0-9a-fA-F]{64}$/.test(pin)) throw new Error("invalid SHA256 certificate fingerprint");
+        const normalized = pin.toLowerCase();
+        if (seen.has(normalized)) throw new Error("certificate pin must belong to exactly one principal");
+        seen.add(normalized);
+        values.push(normalized);
+      }
+      return [principal, values];
+    }),
+  );
 }
 
 const MAX_TRACKED_ADDRESSES = 10_000;
@@ -128,6 +156,8 @@ export function createSignerServer(
   opts: SignerServerOptions = {},
 ): { server: Server | TlsServer; listen(): Promise<{ url: string }>; close(): Promise<void> } {
   if (svc.production && !opts.tls?.clientCa) throw new Error("production signer requires mutual TLS");
+  const pins = opts.tls?.clientPins === undefined ? undefined : parseClientPins(opts.tls.clientPins);
+  if ((pins || opts.tls?.clientCrl) && !opts.tls?.clientCa) throw new Error("client pins and CRL require mutual TLS");
   const maxBody = positiveBound(opts.maxBodyBytes ?? 16 * 1024, "maxBodyBytes");
   const maxConcurrent = positiveBound(opts.maxConcurrentRequests ?? 128, "maxConcurrentRequests");
   const maxPerAgent = positiveBound(opts.maxConcurrentPerAgent ?? 16, "maxConcurrentPerAgent");
@@ -170,6 +200,18 @@ export function createSignerServer(
         if (locked(ip)) return fail(res, 429, "TOO_MANY_FAILURES", "too many failed authentications; try again later");
         failedAuth(ip);
         return fail(res, 401, "UNAUTHORIZED", "missing or invalid token");
+      }
+
+      // Trust the TLS socket itself, never a proxy-supplied certificate header.
+      if (pins) {
+        const principal = agent ? `agent:${agent}` : `role:${role}`;
+        const socket = req.socket;
+        const fingerprint =
+          socket instanceof TLSSocket && socket.authorized
+            ? socket.getPeerCertificate().fingerprint256?.replaceAll(":", "").toLowerCase()
+            : undefined;
+        if (!fingerprint || !pins[principal]?.includes(fingerprint))
+          return fail(res, 403, "FORBIDDEN", "certificate is not bound to this principal");
       }
 
       // ---- agent routes -----------------------------------------------------
@@ -243,6 +285,7 @@ export function createSignerServer(
           key: opts.tls.key,
           minVersion: "TLSv1.2",
           ...(opts.tls.clientCa ? { ca: opts.tls.clientCa, requestCert: true, rejectUnauthorized: true } : {}),
+          ...(opts.tls.clientCrl ? { crl: opts.tls.clientCrl } : {}),
         },
         onRequest,
       )
