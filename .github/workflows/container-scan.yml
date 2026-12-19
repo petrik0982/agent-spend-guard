@@ -1,0 +1,45 @@
+name: container security scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and identify the exact signer image
+        run: |
+          mkdir -p reports
+          docker build --pull --target signer -t asg-signer:scan .
+          docker image inspect asg-signer:scan > reports/signer-image.json
+          docker save asg-signer:scan -o /tmp/asg-signer.tar
+      - name: Install pinned and verified Trivy
+        run: |
+          set -euo pipefail
+          cd /tmp
+          base=https://github.com/aquasecurity/trivy/releases/download/v0.77.0
+          curl -fsSL --retry 3 "$base/trivy_0.77.0_checksums.txt" -o trivy-checksums.txt
+          echo "8bae635124385ea8e63dfbf5308ea30df8de6326a01be38368360b67de65977a  trivy-checksums.txt" | sha256sum -c -
+          curl -fsSL --retry 3 "$base/trivy_0.77.0_Linux-64bit.tar.gz" -o trivy_0.77.0_Linux-64bit.tar.gz
+          awk '$2=="trivy_0.77.0_Linux-64bit.tar.gz" || $2=="*trivy_0.77.0_Linux-64bit.tar.gz"' trivy-checksums.txt | sha256sum -c -
+          tar -xzf trivy_0.77.0_Linux-64bit.tar.gz trivy
+          ./trivy --version
+      - name: Scan OS and application dependencies and image secrets
+        run: |
+          /tmp/trivy image --input /tmp/asg-signer.tar --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 --format json --output reports/container-scan.json
+      - name: Scanner and database version
+        if: always()
+        run: /tmp/trivy --version > reports/trivy-version.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: signer-container-security-evidence
+          path: reports/

@@ -5,7 +5,7 @@
   "tsconfigFile": "tsconfig.json",
   "mutate": ["src/**/*.ts", "!src/signer/cli.ts", "!src/signer/init.ts", "!src/index.ts", "!src/types.ts"],
   "coverageAnalysis": "perTest",
-  "incremental": true,
+  "incremental": false,
   "incrementalFile": ".stryker-tmp/incremental.json",
   "thresholds": { "high": 90, "low": 80, "break": null },
   "timeoutMS": 30000,

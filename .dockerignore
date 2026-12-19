@@ -15,3 +15,5 @@ signer-data
 coverage
 reports
 .stryker-tmp
+
+!tools/recovery.mjs

@@ -27,9 +27,11 @@ jobs:
           - { name: signer-service, files: "src/signer/service.ts" }
           - {
               name: signer-parsing,
-              files: "src/signer/typed-data.ts,src/signer/config.ts,src/remote.ts,src/signer/key-source.ts,src/chain.ts,src/sanitize.ts",
+              files: "src/signer/typed-data.ts,src/signer/config.ts,src/remote.ts,src/signer/key-source.ts,src/chain.ts,src/sanitize.ts,src/outcome.ts",
             }
           - { name: signer-server, files: "src/signer/server.ts" }
+          - { name: signer-projection, files: "src/signer-ledger.ts" }
+          - { name: signer-kms-recovery, files: "src/signer/aws-kms.ts,src/signer/recovery.ts" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,6 +43,9 @@ jobs:
       # otherwise end up in every consumer's and every container's dependency list.
       - run: npm i --no-save @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0 @stryker-mutator/typescript-checker@10.2.0
       - run: npx stryker run --mutate "${{ matrix.files }}"
+      - name: mutation outcome counts
+        if: always()
+        run: node tools/mutation-summary.mjs reports/mutation/mutation.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
