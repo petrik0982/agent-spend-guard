@@ -1,5 +1,5 @@
 import { createECDH, createPublicKey } from "node:crypto";
-import { bytesToHex, recoverTypedDataAddress, hashTypedData, type Hex } from "viem";
+import { bytesToHex, recoverTypedDataAddress, hashTypedData } from "viem";
 import { generatePrivateKey, privateKeyToAccount, sign } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { createAwsKmsAccount, type AwsKmsApi, DefinitelyNotSignedError } from "../src/signer/index.js";
