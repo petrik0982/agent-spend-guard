@@ -1,0 +1,54 @@
+name: scale qualification
+
+on:
+  push:
+    branches: ["petrik0982/audit3/release-p10-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scale-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      ASG_CANDIDATE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: exact mixed-history scale campaign
+        env:
+          ASG_BENCH_ROWS: "1000000"
+          ASG_BENCH_RUNS: "1000"
+          ASG_BENCH_AGENTS: "100"
+          ASG_BENCH_CONCURRENCY: "10"
+          ASG_BENCH_STORES: sqlite
+          ASG_BENCH_PROFILE: mixed
+          ASG_BENCH_AUDIT: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          node tools/benchmark.mjs | tee reports/stress.jsonl
+      - name: measured anchored disaster-recovery drill
+        env:
+          ASG_RECOVERY_ROWS: "1000000"
+        run: |
+          set -euo pipefail
+          node tools/recovery-drill.mjs | tee reports/recovery.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: scale-recovery-evidence
+          path: reports/

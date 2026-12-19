@@ -17,3 +17,4 @@ reports
 .stryker-tmp
 
 !tools/recovery.mjs
+!tools/recovery-drill.mjs

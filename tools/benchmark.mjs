@@ -21,14 +21,21 @@ const runs = bound("ASG_BENCH_RUNS", 100, 10_000);
 const storeKinds = (process.env.ASG_BENCH_STORES ?? "memory,sqlite").split(",");
 if (storeKinds.some((s) => s !== "memory" && s !== "sqlite")) throw new Error("ASG_BENCH_STORES must contain only memory,sqlite");
 const profile = process.env.ASG_BENCH_PROFILE ?? "baseline";
-if (!["baseline", "distributed", "boundary"].includes(profile)) throw new Error("invalid ASG_BENCH_PROFILE");
+if (!["baseline", "distributed", "boundary", "mixed"].includes(profile)) throw new Error("invalid ASG_BENCH_PROFILE");
 const audit = process.env.ASG_BENCH_AUDIT === "1";
+const mixed = profile === "mixed";
+const providerMs = mixed ? bound("ASG_BENCH_PROVIDER_MS", 3, 1000) : 0;
+// High-cardinality decimal TEXT amounts, including values above Number.MAX_SAFE_INTEGER.
+const amountAt = (i) => (mixed ? 9007199254740993n + 17n * BigInt(i) : 1n);
+const total = (n) => (BigInt(n) * (amountAt(0) + amountAt(n - 1))) / 2n;
+const expectedLifetime = total(rows + runs);
+const fails = (i) => mixed && i % 7 === 0;
 const now = 1_800_000_000_000;
 const day = 86_400_000;
 function timestamp(i) {
   if (profile === "baseline") return now - (i % 2 ? day * 2 : 120_000);
   if (i % 2) return now - day * 2 - ((i * 7919) % (day * 180));
-  if (profile === "boundary") return now - day + 1;
+  if (profile === "boundary" || (mixed && i % 4 === 0)) return now - day + 1;
   return now - 120_000 - ((i * 7919) % (day - 120_000));
 }
 const addr = (ch) => "0x" + ch.repeat(40);
@@ -44,9 +51,9 @@ const policy = {
       asset,
       symbol: "UNIT",
       decimals: 0,
-      maxPerPayment: "1",
-      dailyBudget: String(rows + runs + 1),
-      totalBudget: String(rows + runs + 1),
+      maxPerPayment: String(amountAt(rows + runs)),
+      dailyBudget: String(mixed ? expectedLifetime + amountAt(rows + runs) : BigInt(rows + runs + 1)),
+      totalBudget: String(mixed ? expectedLifetime : BigInt(rows + runs + 1)),
     },
   ],
   allowedPayTo: [payee],
@@ -70,7 +77,7 @@ const typed = (i) => ({
   message: {
     from: payer,
     to: payee,
-    value: "1",
+    value: String(amountAt(i)),
     validAfter: String(now / 1000 - 1),
     validBefore: String(now / 1000 + 60),
     nonce: nonce(i),
@@ -97,7 +104,7 @@ for (const kind of storeKinds) {
             state: "signed",
             network: "eip155:84532",
             asset,
-            amount: "1",
+            amount: String(amountAt(i)),
             payTo: payee,
             scheme: "exact",
             host: "a" + (i % agents),
@@ -109,8 +116,19 @@ for (const kind of storeKinds) {
       });
     const seedMs = performance.now() - seedStart;
     const serviceStart = performance.now();
-    const service = new SignerService({
-      account: { address: payer, signTypedData: () => Promise.resolve(signature) },
+    let providerCalls = 0;
+    const serviceOptions = {
+      ...(mixed ? { keyProtection: "external" } : {}),
+      account: {
+        address: payer,
+        signTypedData: async (data) => {
+          providerCalls++;
+          if (providerMs) await new Promise((resolve) => setTimeout(resolve, providerMs));
+          const index = Number(BigInt(data.message.nonce)) - rows;
+          if (fails(index)) throw new Error("synthetic ambiguous response");
+          return signature;
+        },
+      },
       now: () => now,
       store,
       adminTokenSha256: sha256Hex("benchmark-admin"),
@@ -119,9 +137,11 @@ for (const kind of storeKinds) {
       ),
       walletPolicy: policy,
       ...(audit ? { auditPath: join(dir, "audit.jsonl"), auditKey: "benchmark-only".repeat(3) } : {}),
-    });
+    };
+    const service = new SignerService(serviceOptions);
     const startMs = performance.now() - serviceStart;
     const timings = [];
+    const outcomes = { signed: 0, ambiguous: 0 };
     const cpuStart = process.cpuUsage();
     const before = performance.now();
     for (let base = 0; base < runs; base += concurrency) {
@@ -129,7 +149,14 @@ for (const kind of storeKinds) {
         Array.from({ length: Math.min(concurrency, runs - base) }, async (_, offset) => {
           const i = base + offset;
           const start = performance.now();
-          await service.signTypedData("a" + (i % agents), typed(rows + i));
+          try {
+            await service.signTypedData("a" + (i % agents), typed(rows + i));
+            if (fails(i)) throw new Error("expected ambiguous failure");
+            outcomes.signed++;
+          } catch (e) {
+            if (!fails(i) || e?.code !== "SIGN_ERROR") throw e;
+            outcomes.ambiguous++;
+          }
           timings.push(performance.now() - start);
         }),
       );
@@ -138,25 +165,67 @@ for (const kind of storeKinds) {
     const cpu = process.cpuUsage(cpuStart);
     timings.sort((a, b) => a - b);
     const p = (n) => round(timings[Math.max(0, Math.ceil(timings.length * n) - 1)]);
-    // A census must not allocate the entire database when measuring the optimized implementation.
-    let count;
+    // Compare directly against source rows without using online projections or SQL SUM(TEXT).
+    let count = 0,
+      lifetime = 0n,
+      daily = 0n,
+      outstanding = 0n;
+    const observe = (r) => {
+      const amount = BigInt(r.amount);
+      const ambiguous = r.state === "ambiguous";
+      if (r.state !== "signed" && !ambiguous) throw new Error("unexpected source ledger state");
+      count++;
+      lifetime += amount;
+      if (ambiguous) outstanding += amount;
+      if (ambiguous || Number(r.createdAt) > now - day) daily += amount;
+    };
     if (kind === "sqlite") {
       const reader = new DatabaseSync(path, { readOnly: true });
       try {
-        count = Number(reader.prepare("SELECT count(*) AS n FROM spends").get().n);
+        for (const r of reader.prepare("SELECT amount, state, created_at AS createdAt FROM spends").iterate()) observe(r);
       } finally {
         reader.close();
       }
-    } else count = store.atomically((tx) => tx.since(0).length);
-    if (count !== rows + runs) throw new Error("benchmark ledger conservation failed");
+    } else for (const r of store.atomically((tx) => tx.since(0))) observe(r);
+    let expectedDaily = 0n,
+      expectedOutstanding = 0n,
+      expectedFailures = 0;
+    for (let i = 0; i < rows + runs; i++) {
+      if (i >= rows || timestamp(i) > now - day) expectedDaily += amountAt(i);
+      if (i >= rows && fails(i - rows)) {
+        expectedOutstanding += amountAt(i);
+        expectedFailures++;
+      }
+    }
+    if (
+      count !== rows + runs ||
+      lifetime !== expectedLifetime ||
+      daily !== expectedDaily ||
+      outstanding !== expectedOutstanding ||
+      outcomes.ambiguous !== expectedFailures ||
+      outcomes.signed !== runs - expectedFailures ||
+      providerCalls !== runs
+    )
+      throw new Error("benchmark source-ledger conservation failed");
     const diskBytes = readdirSync(dir).reduce((s, name) => s + statSync(join(dir, name)).size, 0);
     const snapshotStart = performance.now();
     const stats = service.stats();
     const snapshotMs = performance.now() - snapshotStart;
-    if (stats.wallet.assets[0].signed24h !== String(Math.floor(rows / 2) + (rows % 2) + runs)) throw new Error("benchmark stats mismatch");
+    if (stats.wallet.assets[0].signed24h !== String(expectedDaily) || stats.wallet.assets[0].outstanding !== String(expectedOutstanding))
+      throw new Error("benchmark stats mismatch");
+    if (mixed) {
+      // Lifetime, not the deliberately non-binding daily limit, must stop the next fresh nonce.
+      try {
+        await service.signTypedData("a0", typed(rows + runs));
+        throw new Error("exhausted lifetime budget admitted another signature");
+      } catch (e) {
+        if (!["OVER_TOTAL_BUDGET", "OVER_WALLET_BUDGET"].includes(e?.code) || providerCalls !== runs) throw e;
+      }
+    }
     console.log(
       JSON.stringify({
         store: kind,
+        candidate: process.env.ASG_CANDIDATE_SHA ?? "local",
         node: process.version,
         platform: platform(),
         arch: arch(),
@@ -164,6 +233,11 @@ for (const kind of storeKinds) {
         historyRows: rows,
         profile,
         audit,
+        providerMs,
+        providerCalls,
+        outcomes,
+        expectedLifetimeAtomic: String(expectedLifetime),
+        expectedOutstandingAtomic: String(expectedOutstanding),
         agents,
         concurrency,
         samples: timings.length,

@@ -57,6 +57,11 @@ jobs:
           set -o pipefail
           mkdir -p reports
           npm run test:security-mutations | tee reports/security-mutations.txt
+      - name: bounded stress and recovery smoke
+        if: matrix.node == '24'
+        run: |
+          ASG_BENCH_ROWS=1000 ASG_BENCH_RUNS=70 ASG_BENCH_PROFILE=mixed ASG_BENCH_AUDIT=1 node tools/benchmark.mjs
+          ASG_RECOVERY_ROWS=1000 node tools/recovery-drill.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

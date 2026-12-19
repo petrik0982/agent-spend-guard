@@ -73,3 +73,42 @@ ASG_BENCH_ROWS=100000 ASG_BENCH_AGENTS=100 ASG_BENCH_RUNS=100 ASG_BENCH_STORES=s
 The multiprocess test races eight independent agent identities against a wallet with 1,000 old signed rows,
 a remaining lifetime budget of five units, and a deliberately non-binding daily wallet cap. Exactly five
 new signatures are admitted, while the original per-agent race remains in place.
+
+## P9: mixed provider outcomes and measured recovery
+
+The existing benchmark has a new opt-in `mixed` profile. It seeds distinct decimal TEXT amounts
+above Number.MAX_SAFE_INTEGER, dense partial-hour boundary rows and older history, then runs
+concurrent mock provider admissions with configurable bounded delay and a deterministic ambiguous
+failure every seventh request. A raw source-row scan and independent amount formula must agree
+with the lifetime and rolling-day exposures, outstanding balances, provider calls and predicted outcomes.
+A new nonce after exhausting the lifetime cap must not invoke the provider. Neither the default
+benchmark profile nor the production code or dependency list changes.
+
+```sh
+npm run build
+ASG_BENCH_ROWS=1000000 ASG_BENCH_RUNS=1000 ASG_BENCH_AGENTS=100 ASG_BENCH_CONCURRENCY=10 \
+  ASG_BENCH_STORES=sqlite ASG_BENCH_PROFILE=mixed ASG_BENCH_AUDIT=1 node tools/benchmark.mjs
+ASG_RECOVERY_ROWS=1000000 node tools/recovery-drill.mjs
+```
+
+Use TMPDIR on the intended staging filesystem, with ample free space for source, the older and current
+backup, restored DB and WAL (at least 5 GiB for this drill; measure actual growth). No live database path
+can be supplied. The recovery drill uses a generated local cryptographic fixture under strict profile,
+synthetic history and one actual fixture signature, rotates audit, refuses a stale checkpoint, deletes its
+own active directory, restores to a new halted directory and independently scans rows. Resume in the
+fixture proves old nonce and exhausted wallet lifetime budget cannot be used. It reports backup,
+restore and time to verified halted recovery (not time to production service availability), bytes and
+missing rows **at the pinned checkpoint**, not zero RPO after the checkpoint. No physical storage or power
+failure is induced. The existing real SIGKILL and SQLITE_FULL fault tests remain mandatory.
+
+The release-p10 candidate triggers `scale qualification` on GitHub with 1 million history rows,
+1,000 admissions, 100 agents and concurrency 10 plus a million-row recovery. Exact candidate SHA,
+results and logs are attached as scale-recovery-evidence. CI also exercises a small smoke sample.
+These are separate from external AWS latency and target filesystem qualification. Do not assert a
+latency or throughput SLO without owner-chosen target environment and sustained workload/latency thresholds.
+
+Local Node 24.24.0 mixed run: 100,000 SQLite rows, 100 admissions, 100 agents, concurrency 10,
+keyed fsync audit, 3 ms synthetic provider delay: 85 signatures and 15 ambiguous outcomes, p50 30.911 ms,
+p95 56.988 ms, p99 58.773 ms, 169.184 admissions/s. Exact liability and cap checks passed. On the
+same sandbox default temporary filesystem (tmpfs), 100,000-row recovery restored 100,001 rows:
+backup 3,174 ms, restore 1,161 ms, verified halted recovery 1,317 ms. These are measurements, not SLOs.

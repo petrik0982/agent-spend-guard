@@ -48,3 +48,11 @@ destination overwrite refusal, and actual SQLite FULL from a constrained SQLite 
 provider-entry and audit tests remain. This is not a physical power-loss experiment. It does not restore missing
 post-backup source events or claim zero RPO on an asynchronous backup; exact newest trusted state is required to
 resume the same wallet. Measure backup/restore time and verify actual storage and access policy on staging.
+
+P9 adds an isolated measured drill (`ASG_RECOVERY_ROWS=1000000 node tools/recovery-drill.mjs`, after build).
+It accepts no existing ledger path, uses disposable fixture keys, and refuses the stale independently
+held head before removing the active fixture directory. For physical storage testing, use a separately
+authorized throwaway staging host with an operator-approved fault method, versioned backups and
+externally retained latest checkpoint. Do not simulate faults on a real production disk. Record actual
+time to verified halted state, time to approved service resumption, and unrecoverable post-checkpoint
+events separately. See [scale acceptance](AUDIT3-SCALING.md).
