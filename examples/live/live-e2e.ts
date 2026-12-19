@@ -9,6 +9,13 @@
  * Testnet only. Exit code 0 = every expectation held.
  */
 import express from "express";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAwsKmsAccount, SignerService, sha256Hex } from "../../src/signer/index.js";
+import { SqliteStore } from "../../src/store-sqlite.js";
+import { awsKmsCli } from "./aws-kms-cli.js";
 import { paymentMiddleware, x402ResourceServer } from "@x402/express";
 import { ExactEvmScheme as ExactEvmServerScheme } from "@x402/evm/exact/server";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
@@ -25,7 +32,21 @@ const USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
 const key = process.env.AGENT_PRIVATE_KEY as `0x${string}` | undefined;
 const signerUrl = process.env.SIGNER_URL;
 const signerToken = process.env.SIGNER_TOKEN;
-if (!signerUrl && !key) throw new Error("Set AGENT_PRIVATE_KEY (testnet key in .env) or SIGNER_URL + SIGNER_TOKEN (remote signer)");
+const kmsArn = process.env.KMS_KEY_ARN;
+if (!signerUrl && !key && !kmsArn)
+  throw new Error("Set AGENT_PRIVATE_KEY (testnet key in .env) or SIGNER_URL + SIGNER_TOKEN (remote signer)");
+if (
+  kmsArn &&
+  (key ||
+    signerUrl ||
+    process.env.ASG_KMS_TESTNET_ONLY !== "yes" ||
+    !process.env.KMS_EXPECTED_ADDRESS ||
+    !process.env.RECEIVER_ADDRESS ||
+    !process.env.RPC_URL)
+)
+  throw new Error(
+    "KMS live acceptance requires only KMS_KEY_ARN, pinned KMS_EXPECTED_ADDRESS, ASG_KMS_TESTNET_ONLY=yes, explicit receiver and Base Sepolia RPC; no plaintext key or remote URL",
+  );
 const receiver = process.env.RECEIVER_ADDRESS ?? "0x000000000000000000000000000000000000dEaD";
 const facilitatorUrl = process.env.FACILITATOR_URL ?? "https://x402.org/facilitator";
 const port = Number(process.env.LIVE_PORT ?? 4021);
@@ -34,8 +55,51 @@ const pub = createPublicClient({ chain: baseSepolia, transport: http(process.env
 // Remote mode: this process holds NO key. It only has a URL and a token; the signer service holds the key.
 const remote = signerUrl ? await createRemoteSigner({ url: signerUrl, token: signerToken ?? "" }) : undefined;
 const account = key ? privateKeyToAccount(key) : undefined;
-const agentAddress = (remote?.address ?? account?.address) as `0x${string}`;
-console.log(remote ? `mode: REMOTE SIGNER at ${signerUrl} (no private key in this process)` : "mode: local key in this process");
+let kmsStore: SqliteStore | undefined;
+let kmsDir: string | undefined;
+let kmsSigner: SignerService | undefined;
+if (kmsArn) {
+  if ((await pub.getChainId()) !== 84532) throw new Error("KMS acceptance RPC is not Base Sepolia");
+  const external = await createAwsKmsAccount(awsKmsCli(), kmsArn, process.env.KMS_EXPECTED_ADDRESS as `0x${string}`);
+  kmsDir = mkdtempSync(join(tmpdir(), "asg-kms-testnet-"));
+  kmsStore = new SqliteStore(join(kmsDir, "ledger.db"));
+  const policy = {
+    assets: [
+      {
+        network: NETWORK,
+        asset: USDC,
+        symbol: "USDC",
+        decimals: 6,
+        maxPerPayment: "1000",
+        dailyBudget: "3000",
+        totalBudget: "3000",
+        domainName: "USDC",
+        domainVersion: "2",
+      },
+    ],
+    allowedPayTo: [receiver],
+  };
+  kmsSigner = new SignerService({
+    account: external,
+    store: kmsStore,
+    production: true,
+    keyProtection: "external",
+    auditPath: join(kmsDir, "signer-audit.jsonl"),
+    auditKey: randomBytes(32).toString("hex"),
+    walletPolicy: policy,
+    agents: { live: { tokenSha256: sha256Hex(randomBytes(32).toString("hex")), policy } },
+    adminTokenSha256: sha256Hex(randomBytes(32).toString("hex")),
+    providerTimeoutMs: 12_000,
+  });
+}
+const agentAddress = (remote?.address ?? kmsSigner?.address ?? account?.address) as `0x${string}`;
+console.log(
+  remote
+    ? `mode: REMOTE SIGNER at ${signerUrl} (no private key in this process)`
+    : kmsSigner
+      ? "mode: real AWS KMS via strict signer (in-process test harness)"
+      : "mode: local key in this process",
+);
 const balanceOf = async () =>
   pub.readContract({
     address: USDC,
@@ -75,10 +139,15 @@ await new Promise((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${port}`;
 
 // ---- agent with the guard -----------------------------------------------------
-const signer = remote ?? toClientEvmSigner(account!, pub);
+const signer =
+  remote ??
+  toClientEvmSigner(
+    kmsSigner ? { address: kmsSigner.address as `0x${string}`, signTypedData: (data) => kmsSigner!.signTypedData("live", data) } : account!,
+    pub,
+  );
 const client = new x402Client().register(NETWORK, new ExactEvmScheme(signer));
 const approvals: string[] = [];
-const auditPath = "./data/live-audit.jsonl";
+const auditPath = kmsDir ? join(kmsDir, "guard-audit.jsonl") : "./data/live-audit.jsonl";
 const guard = new SpendGuard({
   policy: {
     assets: [
@@ -234,6 +303,9 @@ try {
   failed++;
 } finally {
   server.close();
+  kmsStore?.close();
+  if (kmsDir && failed === 0 && process.env.ASG_KEEP_KMS_EVIDENCE !== "yes") rmSync(kmsDir, { recursive: true, force: true });
+  else if (kmsDir) console.log("KMS acceptance evidence:", kmsDir);
 }
 console.log(failed === 0 ? "\nALL LIVE CHECKS PASSED" : `\n${failed} CHECK(S) FAILED`);
 process.exit(failed === 0 ? 0 : 1);
