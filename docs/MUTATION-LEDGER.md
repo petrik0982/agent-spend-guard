@@ -62,3 +62,24 @@ row here. Most first-round survivors were not logic: they were error and denial 
 boundaries (`>` against `>=`) at the 24 h edge, the one-minute edge and the duplicate window.
 `stryker.config.json` has no `break` threshold yet, because failing a build on a score nobody has triaged would only
 teach people to ignore it. The target stays 85 % overall and 90 % for `policy`, `typed-data`, `signer/service` and `guard`.
+
+## Second audit: money.ts and audit.ts (2026-12-19)
+
+The second independent audit measured `money.ts` 78.4 %, `audit.ts` 74.0 % (and `guard.ts` 65.7 %). Both were re-run after new tests.
+
+| File | Before | After | Survivors left | What they are |
+|---|---|---|---|---|
+| `src/money.ts` | 78.4 % | 91.9 % | 3 | **equivalent**: `typeof atomic === "bigint" ? atomic : BigInt(atomic)` gives the same value either way |
+| `src/audit.ts` | 72.7 % (first run on the rewritten file, 68 survivors) | 84.0 % | 43 | see below |
+
+`audit.ts` survivors that remain, by kind:
+- **fsync and directory fsync** (`fsyncSync`, `syncDir`, the `fsync !== false` tests): the only visible effect is what survives a
+  power cut, which a test process cannot cause. Not killed on purpose; `audit-durability.test.ts` covers kill -9 instead.
+- **Redundant detection**: damage that changes `prevHash` is also caught by the hash check, so removing the first of two
+  checks that both fire is not observable (`verifyEntries` line 324).
+- **Read-chunk arithmetic** (`64 * 1024`, `nl >= 0` against `nl > 0`): behaviour is the same except for the size of a read.
+- **Cleanup** (`finally { closeSync }`): a leaked file descriptor is not seen by a short test.
+- **Error text of internal `Error("no newline at the end")`**: only the cause of a public error.
+
+All survivors were read one by one; the ones that were behaviour (canonical form, key length, verdict lines, boundary of rotation,
+names of repaired files, 10 000-entry cap, long lines, `verifyRotated` reasons) are pinned in `test/audit-mutants.test.ts`.
