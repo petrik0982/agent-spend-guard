@@ -95,7 +95,7 @@ Example transactions (testnet): [0xe07b0779...](https://sepolia.basescan.org/tx/
 
 ### Checking the chain (optional)
 
-A receipt from the resource server is its word, not the chain's. By default an unconfirmed signature keeps its budget for 24 hours. If you can reach a node, give the guard a verifier and call `reconcile()` from a timer:
+A receipt from the resource server is its word, not the chain's. Completed but unconfirmed signatures keep their admission charge; unfinished or ambiguous signing outcomes remain charged across windows. If you can reach a node, give the guard a verifier and call `reconcile()` from a timer:
 
 ```ts
 import { SpendGuard, viemChainVerifier } from "@petrik0982/agent-spend-guard";
@@ -103,7 +103,7 @@ const guard = new SpendGuard({ policy, chainVerifier: viemChainVerifier((network
 setInterval(() => void guard.reconcile(), 60_000);
 ```
 
-It settles signatures the chain shows as spent, and gives the budget back only for signatures the chain shows as unused after `validBefore` plus a grace period. A node that fails or lags answers "unknown", which releases nothing. Audit files can be rotated with `auditMaxBytes` (one hash chain across files, `AuditLog.verifyRotated`). More in [docs/LIMITS.md](docs/LIMITS.md); what is claimed and what stands behind each claim is in [docs/CLAIMS.md](docs/CLAIMS.md).
+It settles signatures the chain shows as spent, and gives the budget back only for a trusted finalized-unused observation strictly after `validBefore` plus a grace period. The example uses a latest-block verifier and never refunds an unused result. For refunds, supply finalizedChainVerifier with a trustworthy chain-specific finalized-block client. A node that fails or returns an untrusted result releases nothing. Audit files can be rotated with `auditMaxBytes` (one hash chain across files, `AuditLog.verifyRotated`). More in [docs/LIMITS.md](docs/LIMITS.md); what is claimed and what stands behind each claim is in [docs/CLAIMS.md](docs/CLAIMS.md).
 
 ## Signer service: keep the key away from the agent
 
@@ -154,7 +154,7 @@ What the signer refuses, even for a caller holding a valid agent token:
 Design choices worth knowing:
 
 - Budgets are per agent identity (rotation does not create a new budget) and live in the signer's own SQLite file, so a compromised agent cannot reset them.
-- **Every signature counts as spent for 24 hours.** The signer cannot see the chain, and an agent that claims "that payment failed" could be lying. Unused signatures therefore cost budget until the window rolls over.
+- **Completed signatures count in the rolling admission window; unresolved key operations remain charged.** The signer cannot see the chain, and an agent that claims "that payment failed" could be lying. Unused signatures therefore cost budget until the window rolls over.
 - Host and URL rules cannot be enforced by the signer (it never sees URLs); the config loader rejects them. Keep those in the agent-side `SpendGuard`. The two layers are complementary.
 - Tokens are stored only as SHA-256 hashes, compared in constant time; repeated bad tokens lock a client out; bodies are capped at 16 KiB; errors never include stack traces.
 - Bind the signer to localhost or a private network. It is not designed to face the internet. `/healthz` reports liveness; `/readyz` reports whether the stop state is readable and not halted. Readiness is not proof that signing or the audit sink is working.
@@ -239,7 +239,7 @@ The full lists: [docs/LIMITS.md](docs/LIMITS.md), [docs/THREAT_MODEL.md](docs/TH
 - **The signer keeps the key in plain text in `.signer.env`.** The container itself is hardened (compiled code only, user `node`, read-only filesystem, no capabilities, memory and process limits), but a key in an env file is still a key on disk. Fine for a testnet throwaway key; for real money use a secrets manager or an HSM/KMS-backed signer. That is not built yet.
 - **The hardened signer image has not been run through an external container scan,** and on Linux hosts the bind-mounted `signer-data/` must be writable by uid 1000 (`chown -R 1000:1000 signer-data`).
 - **The guard loop check defaults to a 3-second window; explicitly longer windows require retaining the history.** A slow loop is caught by the rate limit and the daily budget, not by `DUPLICATE`.
-- A payment that was signed but whose outcome is unknown is counted as spent until its authorization expires. This is deliberately conservative and can briefly under-use the budget.
+- A signing outcome that is unknown stays charged across admission windows, until safely resolved. This deliberately favors economic safety over availability.
 
 ## License
 
@@ -251,3 +251,15 @@ MIT
 not the production evaluator. It also searches for counterexamples to product-level assumptions, including clock, settlement,
 wallet-wide limits, halt and provider outcomes. See [docs/SPECIFICATION-TESTING.md](docs/SPECIFICATION-TESTING.md) for
 replay, evidence, limitations and owner acceptance decisions. A green suite is not a proof of real-funds readiness.
+
+### Audit follow-up candidate
+
+The optional signer walletPolicy adds an atomic aggregate admission limit across agents on the same ledger.
+A durable halt epoch prevents old in-flight results from being revived by resume. An external provider error
+is treated as unknown unless the trusted adapter proves no signature exists. The integration API also offers
+an opt-in strict profile (production: true) requiring an external account, durable store, keyed audit, domain
+pins, wallet lifetime caps and mTLS. This does not constitute approval for mainnet deployment.
+
+A fresh candidate must pass [operator acceptance](docs/OPERATIONS.md), including the independent specification
+campaign, targeted mutations and real Docker build. See [audit follow-up status](docs/AUDIT2-STATUS.md) for
+measured evidence, remaining limitations and migration instructions. Keep policy, audit and SQLite backups together.

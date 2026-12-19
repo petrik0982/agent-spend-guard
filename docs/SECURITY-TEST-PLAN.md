@@ -16,7 +16,7 @@ closed. Existing behavior is retained except the explicitly documented fail-clos
 | H: transport | TLS/mTLS fixture tests, role checks | P0: enforce transport for remote production profile, TLS deployment/cert lifecycle, credential revocation and identity; SSRF belongs in deployment egress policy too |
 | I: audit | HMAC, saved head, rotation, torn-tail, fail-closed resume, write-ahead tests | P0: external durable sink/checkpoints, fault injection after DB commit/after key; single writer until concurrent audit protocol exists |
 | J: human approvals | approval timeout/error, recheck budget, sanitized prompt | P0: bind approval to immutable operation; test overlapping approvals, late/replayed approvals, cancellation |
-| K: combined vectors | generated histories, seeded fuzz, 13 targeted mutations, independent signer oracle, provider schedules | P1: independent state-machine oracle combining clock/HTTP/DB failures, pairwise coverage, own mock-only adaptive red team |
+| K: combined vectors | generated histories, seeded fuzz, 21 targeted mutations, independent signer oracle, provider schedules | P1: independent state-machine oracle combining clock/HTTP/DB failures, pairwise coverage, own mock-only adaptive red team |
 | L: platform/ops | node matrix CI, migrations, roles, readiness; new offline Docker acceptance | P0: owner-run Docker gates, dependency, package + independent review; P1: metrics, traces, DR, load, multi-tenant isolation; P2: external integrations and upstream RFC |
 
 ## Testing strategy
@@ -57,3 +57,13 @@ This closes the initial "no independent signer oracle" gap for the bounded fixtu
 chain, clock or restore guarantees. The five product hypotheses have minimal abstract counterexamples; owner review
 and the P0 gates remain required. A scheduled CI campaign varies seeds and retains evidence. New production behavior
 must be designed and independently accepted, not inferred from the implementation under test.
+
+
+## Second audit status
+
+The historical plan above describes the risk categories. The current implementation/evidence and unclosed items are
+tracked at [AUDIT2-STATUS.md](AUDIT2-STATUS.md). In particular, clock floor/skew checking, official SDK operation
+identity, optional atomic wallet cap, provider timeout/outstanding quota, strict mTLS, audit checkpoint and lock,
+approval digest, and process-kill during external-provider invocation now have implementation evidence. The
+large-history benchmark found a significant capacity constraint; it is a real release gate, not an open-ended
+test-count goal. External reviews, real provider/testnet and recovery matrix remain required.

@@ -135,3 +135,14 @@ builders are test-only, and build fresh mutable inputs where needed. No test ass
 A text comparison of cross-file exact eight-meaningful-line windows is only a coarse duplication check: identical imports,
 declarations and short config setup may be legitimate, and semantic clones require review. Never merge separate
 trust-boundary checks merely because they look similar, or use a production helper as its own oracle.
+
+
+## Second audit campaign
+
+The asynchronous schedule suite now shares one independent model across MemoryStore and SQLite. It generates two agents,
+mixed amounts, provider success/definitive failure/unknown outcome, out-of-order completion, window advances, restart and
+halt/resume. The oracle calculates liabilities, admission and lifetime limits from its own obligation set; compares
+provider invocation count, exact refusal, outstanding and daily wallet/agent totals after each event; and retains a
+positive behavior check. The SQLite subprocess test kills the signer after an observable provider-entry barrier, then
+checks persisted outstanding liability and nonce/wallet admission after reopening. This is not a power-loss simulation.
+Replay with FC_SEED=20261219 FC_RUNS=1000 npm run test:specification.

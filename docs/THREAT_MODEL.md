@@ -51,7 +51,7 @@ Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to
 | 19 | The resource server (which also holds the signed authorization) lies in the payment receipt: amount 0, a smaller amount, `success:false` | the receipt is evidence, not input: settled records carry the full reserved amount, `success:false` becomes `disputed` and keeps counting for 24 h | `untrusted-receipt.test.ts` (20 x 1 USDC against a budget of 5: 5 signed), T2, T3, attack A11 | an honestly failed payment holds its budget for 24 h; whether the chain really settled is not read (see the chain verifier, when configured) |
 | 31 | Validity of 0, negative or fractional makes a reservation that is born expired | refused as `TIMEOUT_INVALID` (below 10 s or not a whole number) | `policy.boundaries.test.ts` (W3 block), `policy.test.ts` | |
 | 32 | Two identical payments in flight, responses arrive out of order or are replayed | matched by authorization nonce; no cross-payment fallback for unknown nonces | `nonce-matching.test.ts` (red before correction) | schemes without a nonce use arrival order |
-| 33 | The RPC node is down, lagging or lying when the guard asks whether a signature was spent | "unknown" releases nothing; "unused" is believed only after `validBefore` + grace; "used" only adds to the books | `chain-reconcile` tests | a lying RPC can falsely report unused after the grace window and release a real spend; RPC/finality trust is required |
+| 33 | The RPC node is down, lagging or lying when the guard asks whether a signature was spent | "unknown" releases nothing; only "finalized-unused" may release after `validBefore` + grace; "used" only adds to the books | `chain-reconcile` tests | a lying finalized RPC can falsely report unused after the grace window and release a real spend; RPC/finality trust is required |
 | 34 | A signature is never resolved and leaves the 24 h window | presumed spent: moved to the lifetime totals | `chain-reconcile` tests | lifetime budget may be over-counted |
 | 35 | The process is killed (or the machine loses power) in the middle of an audit write | one `write` per line, then `fsync`; a torn last line stops the writer (fail closed) and `AuditLog.repairTail` moves only that tail aside | `audit-durability` tests (SIGKILL at random moments, acknowledged entries all present) | power loss itself is not tested here; fsync depends on the disk and file system honouring it |
 | 36 | The audit file grows without limit, or a rotated file is removed or swapped | `maxBytes` rotation keeps ONE hash chain across files; `AuditLog.verifyRotated` checks all files as one chain, plus a saved `head` | `audit-durability` tests | someone who can rewrite every file and has no HMAC key can still rebuild the chain; use `auditKey` and ship entries off-box |
@@ -75,3 +75,8 @@ Smart-contract risk of the token, facilitator or chain failures, key generation 
 dependencies (dependabot and `npm audit` reduce this, they do not remove it), and legal or tax questions.
 
 See [financial invariants](INVARIANTS.md) and [security test plan](SECURITY-TEST-PLAN.md) for open combinations, recovery, time and operational gates.
+
+
+The second audit adds explicit threats for delayed provider responses, ambiguous external outcome, shared-wallet
+overspend, replay of a pre-halt request after resume, missing audit segments, and process death during signing.
+See [AUDIT2-STATUS.md](AUDIT2-STATUS.md) for regression evidence and remaining deployment assumptions.

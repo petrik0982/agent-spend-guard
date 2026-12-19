@@ -49,3 +49,10 @@ measurement rises, never lowered to make a build pass.
 
 Coverage only says a line ran. Whether a test would notice a wrong result on it is a different question; that is
 what mutation testing answers (`stryker.config.json`, `docs/MUTATION-LEDGER.md`).
+
+## Second audit candidate (2026-12-19)
+
+Node 24.24.0, 44 files, 751 tests passed. Statements 95.49%, branches 91.36%, functions 97.89%, lines 97.03%.
+The existing floors (92%, 85%, 95%, 95%) were not lowered. The changed scope adds security paths; this is not an
+assertion that new behavior is fully covered or that the original coverage percentages were preserved.
+See AUDIT2-STATUS.md for remaining release gates.
