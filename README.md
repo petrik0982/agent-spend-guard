@@ -93,6 +93,18 @@ Example transactions (testnet): [0xe07b0779...](https://sepolia.basescan.org/tx/
 
 13 scenarios (greedy offers, loops, price surges, prompt-injected payees, 24h authorizations, spoofed hosts, unlisted tokens, budget drain, parallel burst, kill switch, a lying payment receipt) played against a hostile mock server with and without the guard. Combined, attacks A1 to A11: bare client **$108.05**, with Spend Guard **$6.01**. One row (L1) shows what it cannot stop. Full table in [docs/ATTACKS.md](docs/ATTACKS.md); reproduce with `npm run attacks`.
 
+### Checking the chain (optional)
+
+A receipt from the resource server is its word, not the chain's. By default an unconfirmed signature keeps its budget for 24 hours. If you can reach a node, give the guard a verifier and call `reconcile()` from a timer:
+
+```ts
+import { SpendGuard, viemChainVerifier } from "@petrik0982/agent-spend-guard";
+const guard = new SpendGuard({ policy, chainVerifier: viemChainVerifier((network) => publicClients[network]) /* a viem public client per network */ });
+setInterval(() => void guard.reconcile(), 60_000);
+```
+
+It settles signatures the chain shows as spent, and gives the budget back only for signatures the chain shows as unused after `validBefore` plus a grace period. A node that fails or lags answers "unknown", which releases nothing. Audit files can be rotated with `auditMaxBytes` (one hash chain across files, `AuditLog.verifyRotated`). More in [docs/LIMITS.md](docs/LIMITS.md); what is claimed and what stands behind each claim is in [docs/CLAIMS.md](docs/CLAIMS.md).
+
 ## Signer service: keep the key away from the agent
 
 The guard runs in the agent's process, so an attacker who takes over that process can read the key. The signer fixes that: **the private key lives in a separate process (or container), and the agent only gets a URL and a token.**
