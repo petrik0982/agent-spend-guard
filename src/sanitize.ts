@@ -11,6 +11,8 @@
  * What it does not do: judge the content. A plain sentence from the server stays a plain sentence, so the output is still
  * data, to be shown in quotes and never to be obeyed; callers keep their own fixed wording around it.
  */
+// The control characters are the whole point of this expression.
+// eslint-disable-next-line no-control-regex
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g;
 
 export function forDisplay(value: unknown, max = 200): string {

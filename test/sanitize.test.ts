@@ -112,7 +112,7 @@ describe("the guard shows server text only after cleaning it", () => {
       allowAnyHost: true,
       allowAnyPayee: true,
       store: new MemoryStore(),
-      approver: (r) => (asked.push(r as never), (approver?.(r as never) ?? false) as boolean),
+      approver: (r) => (asked.push(r as never), approver?.(r as never) ?? false),
     });
     const h: Record<string, (c: never) => Promise<unknown>> = {};
     const client: Record<string, unknown> = { registerPolicy: () => client };
