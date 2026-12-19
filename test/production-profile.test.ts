@@ -156,3 +156,116 @@ it("bounds authenticated concurrent requests while the provider is still running
     await server.close();
   }
 });
+
+it("checks each strict-profile prerequisite independently instead of accepting a partially configured signer", () => {
+  const dir = mkdtempSync(join(tmpdir(), "asg-profile-contract-"));
+  const store = new SqliteStore(join(dir, "ledger.db"));
+  const valid = {
+    ...basic,
+    store,
+    production: true,
+    keyProtection: "external",
+    auditPath: join(dir, "audit.jsonl"),
+    auditKey: "k".repeat(32),
+  } satisfies SignerOptions;
+  try {
+    // Every variation changes exactly one requirement. A combined invalid input would hide a removed check.
+    const invalid = [
+      { ...valid, keyProtection: "plaintext" },
+      { ...valid, store: new MemoryStore() },
+      { ...valid, auditPath: "" },
+      { ...valid, auditKey: "" },
+      { ...valid, walletPolicy: undefined },
+      { ...valid, agents: { a: { ...basic.agents.a, allowAnyPayee: true } } },
+      { ...valid, walletPolicy: { ...policy, assets: policy.assets.map(({ totalBudget: _total, ...a }) => a) } },
+      { ...valid, walletPolicy: { ...policy, assets: policy.assets.map(({ domainName: _name, domainVersion: _version, ...a }) => a) } },
+    ];
+    for (const opts of invalid) expect(() => new SignerService(opts as SignerOptions)).toThrow(/production requires/);
+    expect(() => new SignerService({ ...valid, production: "yes" } as unknown as SignerOptions)).toThrow(
+      "production must be true or false",
+    );
+    expect(store.getFlag("signerWallet")).toBeUndefined();
+    expect(new SignerService(valid).production).toBe(true);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("requires the combined wallet registry to match every agent asset, network and denomination", () => {
+  for (const patch of [{ asset: assets[1] }, { network: "eip155:11155111" }, { decimals: 1 }]) {
+    expect(
+      () =>
+        new SignerService({
+          ...basic,
+          store: new MemoryStore(),
+          walletPolicy: { ...policy, assets: [{ ...policy.assets[0]!, ...patch }] },
+        }),
+    ).toThrow("matching decimals");
+  }
+  for (const patch of [{ allowedHosts: ["example.com"] }, { blockedHosts: ["example.com"] }, { approveNewPayees: true }]) {
+    expect(() => new SignerService({ ...basic, walletPolicy: { ...policy, ...patch } })).toThrow("cannot enforce");
+  }
+  const store = new MemoryStore();
+  const service = new SignerService({ ...basic, store });
+  expect(service.production).toBe(false);
+  expect(
+    () => new SignerService({ ...basic, store, walletPolicy: { ...policy, assets: [{ ...policy.assets[0]!, totalBudget: "4" }] } }),
+  ).toThrow("policy changed");
+  expect(() => new SignerService({ ...basic, store, account: { ...basic.account, address: payee } })).toThrow("different signer wallet");
+});
+
+it("rejects wrong runtime configuration types and independently validates every bounded numeric control", () => {
+  for (const patch of [
+    { keyProtection: "unknown" },
+    { production: "true" },
+    { acknowledgePlaintextKeyOnMainnet: "yes" },
+    { account: { ...basic.account, address: "prefix" + payer } },
+    { account: { ...basic.account, address: payer + "x" } },
+    { adminTokenSha256: [] },
+    { adminTokenSha256: "x" + sha256Hex("a") },
+    { adminTokenSha256: sha256Hex("a") + "x" },
+  ])
+    expect(() => new SignerService({ ...basic, ...patch } as SignerOptions)).toThrow();
+  for (const key of ["maxOutstandingPerAgent", "maxClockSkewMs", "providerTimeoutMs"] as const) {
+    for (const value of [0, -1, 1.5, NaN, Infinity, 2_147_483_648])
+      expect(() => new SignerService({ ...basic, [key]: value })).toThrow("invalid " + key);
+    expect(() => new SignerService({ ...basic, [key]: 2_147_483_647 })).not.toThrow();
+  }
+  expect(
+    () => new SignerService({ ...basic, adminTokenSha256: { toString: () => sha256Hex("coercible") } } as unknown as SignerOptions),
+  ).toThrow("sha256 hex digest");
+  expect(
+    () => new SignerService({ ...basic, agents: { a: { ...basic.agents.a, policy: { ...policy, approveNewPayees: true } } } }),
+  ).toThrow("not supported by a signer");
+  const hashes = Array.from({ length: 4 }, (_, i) => sha256Hex("rotate-" + i));
+  expect(() => new SignerService({ ...basic, adminTokenSha256: hashes })).not.toThrow();
+  expect(() => new SignerService({ ...basic, adminTokenSha256: [...hashes, sha256Hex("fifth")] })).toThrow("at most 4");
+});
+
+it("uses strict validity boundaries before invoking the key, but accepts the allowed skew endpoint", async () => {
+  let calls = 0;
+  const service = new SignerService({
+    ...basic,
+    account: {
+      ...basic.account,
+      signTypedData: async () => {
+        calls++;
+        return signature;
+      },
+    },
+  });
+  await expect(service.signTypedData("a", typed(request(1, { amount: 1, latest: 0 }), START))).rejects.toMatchObject({ code: "EXPIRED" });
+  await expect(service.signTypedData("a", typed(request(2, { amount: 1, earliest: 61, latest: 62 }), START))).rejects.toMatchObject({
+    code: "VALID_AFTER_FUTURE",
+  });
+  await expect(
+    service.signTypedData("a", {
+      ...typed(request(3, { amount: 1 }), START),
+      domain: { ...typed(request(3), START).domain, version: "2" },
+    }),
+  ).rejects.toMatchObject({ code: "DOMAIN_MISMATCH" });
+  expect(calls).toBe(0);
+  await expect(service.signTypedData("a", typed(request(4, { amount: 1, earliest: 60, latest: 61 }), START))).resolves.toBe(signature);
+  expect(calls).toBe(1);
+});

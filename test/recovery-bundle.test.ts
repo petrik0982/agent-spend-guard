@@ -1,4 +1,16 @@
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, copyFileSync, readdirSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  copyFileSync,
+  readdirSync,
+  symlinkSync,
+  statSync,
+  mkdirSync,
+} from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
@@ -149,6 +161,117 @@ it("does not commit a partial source row or projection when SQLite actually repo
     db.exec("PRAGMA max_page_count=1073741823");
     store.atomically((tx) => tx.insert({ ...r, url: "https://test.invalid" }));
     expect(store.atomically((tx) => tx.signerExposure!(r.network, r.asset, START).lifetime)).toBe(1n);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("refuses independently inconsistent checkpoint, inventory, and identity even with matching manifest digest", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "asg-backup-contract-"));
+  const f = fixture(dir);
+  const store = new SqliteStore(f.path);
+  try {
+    const service = new SignerService({ ...f.opts, store, auditPath: f.audit });
+    await service.signTypedData("a", f.input);
+    service.halt();
+    const backup = join(dir, "backup");
+    const anchor = createSignerBackup(f.path, f.audit, backup, key);
+    const manifestPath = join(backup, "manifest.json");
+    const original = readFileSync(manifestPath, "utf8");
+    const manifest = JSON.parse(original) as {
+      version: number;
+      wallet: string;
+      head: typeof anchor.head;
+      files: { name: string; bytes: number; sha256: string }[];
+    };
+    // Same sequence with different hash, or same hash with different sequence, must independently fail.
+    for (const latest of [
+      { ...anchor.head, hash: "f".repeat(64) },
+      { ...anchor.head, seq: anchor.head.seq + 1 },
+      { ...anchor.head, seq: 0 },
+      { ...anchor.head, hash: "x" + anchor.head.hash },
+      { ...anchor.head, hash: anchor.head.hash + "x" },
+    ]) {
+      const dst = join(dir, "checkpoint");
+      expect(() => restoreSignerBackup(backup, dst, anchor, latest, key)).toThrow(
+        latest.seq === 0 || latest.hash.length !== 64 ? "invalid recovery checkpoint" : "roll back",
+      );
+      expect(existsSync(dst)).toBe(false);
+    }
+    type M = typeof manifest;
+    const cases: [M, string][] = [
+      [{ ...manifest, version: 2 }, "identity"],
+      [{ ...manifest, wallet: "0x" + "f".repeat(40) }, "identity"],
+      [{ ...manifest, head: { ...manifest.head, seq: manifest.head.seq + 1 } }, "identity"],
+      [{ ...manifest, files: [...manifest.files, manifest.files[0]!] }, "inventory"],
+      [{ ...manifest, files: manifest.files.filter((f) => f.name !== "ledger.db") }, "incomplete"],
+      [{ ...manifest, files: manifest.files.filter((f) => f.name !== "audit.jsonl") }, "incomplete"],
+      [{ ...manifest, files: [{ ...manifest.files[0]!, name: "../ledger.db" }, ...manifest.files.slice(1)] }, "inventory"],
+      [
+        { ...manifest, files: [{ ...manifest.files[0]!, bytes: manifest.files[0]!.bytes + 1 }, ...manifest.files.slice(1)] },
+        "hash mismatch",
+      ],
+      [{ ...manifest, files: [{ ...manifest.files[0]!, sha256: "f".repeat(64) }, ...manifest.files.slice(1)] }, "hash mismatch"],
+    ];
+    for (const [invalid, reason] of cases) {
+      const body = JSON.stringify(invalid);
+      writeFileSync(manifestPath, body);
+      // Even if a trusted operator retained this malformed manifest's digest, semantic validation must stop it.
+      const dst = join(dir, "invalid");
+      expect(() =>
+        restoreSignerBackup(backup, dst, { ...anchor, manifestSha256: createHash("sha256").update(body).digest("hex") }, anchor.head, key),
+      ).toThrow(reason);
+      expect(existsSync(dst)).toBe(false);
+    }
+    writeFileSync(manifestPath, original);
+    const restored = join(dir, "valid");
+    restoreSignerBackup(backup, restored, anchor, anchor.head, key);
+    for (const name of ["ledger.db", "audit.jsonl"]) expect(statSync(join(restored, name)).mode & 0o777).toBe(0o600);
+    expect(statSync(restored).mode & 0o777).toBe(0o700);
+    // A symlink with identical bytes is not an acceptable backup input.
+    const ledger = join(backup, "ledger.db");
+    const elsewhere = join(dir, "other.db");
+    copyFileSync(ledger, elsewhere);
+    rmSync(ledger);
+    symlinkSync(elsewhere, ledger);
+    expect(() => restoreSignerBackup(backup, join(dir, "symlink"), anchor, anchor.head, key)).toThrow("regular file");
+    rmSync(ledger);
+    mkdirSync(ledger);
+    expect(() => restoreSignerBackup(backup, join(dir, "directory"), anchor, anchor.head, key)).toThrow("regular file");
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("refuses an abandoned writer, a missing projection row, and inconsistent ledger identity", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "asg-backup-source-"));
+  const f = fixture(dir);
+  const store = new SqliteStore(f.path);
+  try {
+    const svc = new SignerService({ ...f.opts, store, auditPath: f.audit });
+    await svc.signTypedData("a", f.input);
+    svc.halt();
+    const dest = join(dir, "backup");
+    writeFileSync(f.audit + ".lock", "abandoned");
+    expect(() => createSignerBackup(f.path, f.audit, dest, key)).toThrow("writer lock");
+    rmSync(f.audit + ".lock");
+    expect(() => createSignerBackup(f.path, f.audit, dest, "short")).toThrow("original keyed");
+    const db = new DatabaseSync(f.path);
+    try {
+      db.exec("PRAGMA user_version=3");
+      expect(() => createSignerBackup(f.path, f.audit, dest, key)).toThrow("schema v4");
+      db.exec("PRAGMA user_version=4");
+      db.exec("UPDATE flags SET value='false' WHERE key='signerProduction'");
+      expect(() => createSignerBackup(f.path, f.audit, dest, key)).toThrow("strict-profile");
+      db.exec("UPDATE flags SET value='true' WHERE key='signerProduction'");
+      db.exec("DELETE FROM signer_totals");
+      expect(() => createSignerBackup(f.path, f.audit, dest, key)).toThrow("projection is incomplete");
+      expect(existsSync(dest)).toBe(false);
+    } finally {
+      db.close();
+    }
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

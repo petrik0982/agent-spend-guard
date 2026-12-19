@@ -67,3 +67,55 @@ describe("finalized chain evidence", () => {
     expect(await verifier.authorizationState(query)).toBe("unknown");
   });
 });
+
+it("rejects individual invalid transport options before sending any credentials", async () => {
+  let calls = 0;
+  const fetcher: typeof fetch = async () => {
+    calls++;
+    return Response.json({ address });
+  };
+  for (const timeoutMs of [0, -1, 1.5, NaN, Infinity, 2_147_483_648])
+    await expect(createRemoteSigner({ ...options, fetch: fetcher, timeoutMs })).rejects.toThrow("timeoutMs");
+  for (const maxResponseBytes of [0, -1, 1.5, NaN, Infinity])
+    await expect(createRemoteSigner({ ...options, fetch: fetcher, maxResponseBytes })).rejects.toThrow("maxResponseBytes");
+  for (const url of [
+    "ftp://signer.example",
+    "https://u@signer.example",
+    "https://:p@signer.example",
+    "https://signer.example?x=1",
+    "https://signer.example#x",
+  ])
+    await expect(createRemoteSigner({ ...options, fetch: fetcher, url })).rejects.toThrow("invalid signer URL");
+  await expect(createRemoteSigner({ ...options, fetch: fetcher, url: "http://localhost:4030", tls: {} })).rejects.toThrow("HTTPS");
+  expect(calls).toBe(0);
+});
+
+it("uses the exact response byte limit and distinguishes redirects from HTTP errors", async () => {
+  const payload = JSON.stringify({ address });
+  await expect(
+    createRemoteSigner({ ...options, maxResponseBytes: Buffer.byteLength(payload), fetch: async () => new Response(payload) }),
+  ).resolves.toMatchObject({ address });
+  await expect(
+    createRemoteSigner({ ...options, maxResponseBytes: Buffer.byteLength(payload) - 1, fetch: async () => new Response(payload) }),
+  ).rejects.toThrow("too large");
+  for (const status of [300, 399])
+    await expect(createRemoteSigner({ ...options, fetch: async () => new Response(null, { status }) })).rejects.toThrow("redirect");
+  await expect(
+    createRemoteSigner({
+      ...options,
+      fetch: async () => new Response(JSON.stringify({ error: { code: "DENIED", message: "refused" } }), { status: 400 }),
+    }),
+  ).rejects.toMatchObject({ code: "DENIED" });
+});
+
+it("rejects malformed successful address and signature responses, including leading or trailing data", async () => {
+  for (const bad of ["x" + address, address + "x", "0x123"])
+    await expect(createRemoteSigner({ ...options, fetch: async () => Response.json({ address: bad }) })).rejects.toThrow(
+      "malformed address",
+    );
+  const signature = "0x" + "ab".repeat(65);
+  for (const bad of ["x" + signature, signature + "x", "0x123", undefined]) {
+    const signer = await createRemoteSigner({ ...options, fetch: async () => Response.json({ address, signature: bad }) });
+    await expect(signer.signTypedData({ domain: {}, types: {}, primaryType: "x", message: {} })).rejects.toThrow("malformed signature");
+  }
+});

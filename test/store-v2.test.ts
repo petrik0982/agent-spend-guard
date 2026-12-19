@@ -219,7 +219,11 @@ describe("SqliteStore upgrade from v1", () => {
     expect(s.getFlag("halted")).toBe("by hand");
     s.close();
     const again = new SqliteStore(p); // a second open must not add the totals a second time
-    expect(again.atomically((tx) => tx.settledTotal(BASE_SEPOLIA, A1))).toBe(123n);
+    try {
+      expect(again.atomically((tx) => tx.settledTotal(BASE_SEPOLIA, A1))).toBe(123n);
+    } finally {
+      again.close();
+    }
   });
   it("nonce, payer and validUntil survive a round trip", () => {
     const s = new SqliteStore(join(tmp(), "n.db"));

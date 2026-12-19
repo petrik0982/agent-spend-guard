@@ -104,6 +104,41 @@ describe("schema version", () => {
     expect(version(p)).toBe(4);
   });
 
+  it("preserves a legacy unresolved reservation as ambiguous rather than refunding it during migration", () => {
+    const path = join(tmp(), "unresolved.db");
+    legacyFile(path, 2);
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE spends SET state='reserved' WHERE id='old0'");
+    db.close();
+    const store = new SqliteStore(path);
+    try {
+      expect(store.atomically((tx) => tx.get("old0"))).toMatchObject({ state: "ambiguous", amount: "500" });
+      expect(store.atomically((tx) => tx.get("old1"))).toMatchObject({ state: "settled", amount: "500" });
+      expect(store.atomically((tx) => tx.outstanding!()).map((r) => r.id)).toEqual(["old0"]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("opens file-backed storage in WAL with full synchronous durability and a bounded busy timeout", () => {
+    const store = new SqliteStore(join(tmp(), "durable.db"));
+    const memory = new SqliteStore(":memory:");
+    const temporary = new SqliteStore("");
+    try {
+      const db = (store as unknown as { db: DatabaseSync }).db;
+      expect(store.durable).toBe(true);
+      expect(memory.durable).toBe(false);
+      expect(temporary.durable).toBe(false);
+      expect(db.prepare("PRAGMA journal_mode").get()).toMatchObject({ journal_mode: "wal" });
+      expect(db.prepare("PRAGMA synchronous").get()).toMatchObject({ synchronous: 2 });
+      expect(db.prepare("PRAGMA busy_timeout").get()).toMatchObject({ timeout: 5000 });
+    } finally {
+      store.close();
+      memory.close();
+      temporary.close();
+    }
+  });
+
   it("opening twice changes nothing", () => {
     const p = join(tmp(), "a.db");
     const s = new SqliteStore(p);

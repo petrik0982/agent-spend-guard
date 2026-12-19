@@ -187,3 +187,34 @@ describe("signing schema is not shared mutable state", () => {
     });
   });
 });
+
+it("validates and preserves each exact EIP-712 integer, domain and address boundary", () => {
+  const td = typedData(Date.now());
+  const max = (1n << 256n) - 1n;
+  expect(parseTransferAuthorization({ ...td, message: { ...td.message, value: max.toString(), validAfter: 0 } })).toMatchObject({
+    value: max,
+    validAfter: 0n,
+  });
+  expect(
+    parseTransferAuthorization({ ...td, domain: { ...td.domain, name: "x".repeat(64), version: "v".repeat(16) } }).typedData.domain.name,
+  ).toHaveLength(64);
+  for (const domain of [
+    { ...td.domain, chainId: 0 },
+    { ...td.domain, name: "x".repeat(65) },
+    { ...td.domain, version: "v".repeat(17) },
+    { ...td.domain, verifyingContract: "x" + td.domain.verifyingContract },
+    { ...td.domain, verifyingContract: td.domain.verifyingContract + "x" },
+    { ...td.domain, extra: "ignored?" },
+  ])
+    expect(() => parseTransferAuthorization({ ...td, domain })).toThrow();
+  for (const message of [
+    { ...td.message, value: (max + 1n).toString() },
+    { ...td.message, value: -1 },
+    { ...td.message, value: 1.5 },
+    { ...td.message, value: Number.MAX_SAFE_INTEGER + 1 },
+    { ...td.message, nonce: "x" + td.message.nonce },
+    { ...td.message, nonce: td.message.nonce + "x" },
+    { ...td.message, extra: "ignored?" },
+  ])
+    expect(() => parseTransferAuthorization({ ...td, message })).toThrow();
+});

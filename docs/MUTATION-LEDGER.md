@@ -145,3 +145,50 @@ modules. Incremental reuse is disabled; each job publishes raw counts and HTML/J
 survivors and uncovered mutants. The targeted gate exercises the independent legacy and SQLite paths,
 group counts and exact boundaries, provider ambiguity and backup manifest integrity.
 See [AUDIT3-STATUS.md](AUDIT3-STATUS.md). The historical Stryker scores above do not certify this candidate.
+
+## Audit3 follow-up (P6.1): full campaign evidence and product-contract hardening
+
+Owner run 50478124723 at d29f6ae223209c77772ef73a39673260e2515dae, all eight reports supplied; all
+reported source and test file bytes matched the accepted P6 candidate. Of 5,522 mutants, 2,792 were
+killed, 26 timed out, 860 survived, 175 had no coverage, 1,667 did not compile and 2 were runtime errors.
+Detected/valid score (including timeouts, excluding invalid mutants): 73.14%; killed-only: 72.46%.
+
+| Group | Detected score | Killed | Survived | No coverage |
+|---|---:|---:|---:|---:|
+| policy | 94.04% | 503 | 30 | 2 |
+| guard | 78.73% | 445 | 97 | 24 |
+| money-audit-store | 72.78% | 514 | 157 | 42 |
+| signer-service | 64.45% | 417 | 188 | 42 |
+| signer-parsing | 71.65% | 363 | 126 | 18 |
+| signer-server | 67.26% | 188 | 81 | 11 |
+| signer-projection | 81.54% | 106 | 16 | 8 |
+| signer-kms-recovery | 57.11% | 256 | 165 | 28 |
+
+P6.1 strengthens existing test suites, without changing shipped code or adding runtime dependencies:
+- KMS: independently validate each provider metadata field, correct-payer contract, malformed DER grammar/scalars,
+  both low/high-S input and canonical recovered address. An error from the wrong layer must not satisfy the parser test.
+- Recovery: independent anchor components, exact inventory/hash/size, strict profile, schema version, symlinks,
+  missing projection rows, permissions and writer-lock denial. Recomputed synthetic manifest digests exercise the
+  semantic checks rather than being stopped by the outer hash every time.
+- Signer: isolate every prerequisite (otherwise a second invalid option conceals a removed check), wallet registry
+  identity, exact validity bounds, runtime option types and credential limits.
+- SQLite: actual PRAGMA values, temporary vs durable files and migration of unresolved reservations.
+- Parsing/transport: exact unsigned integer/domain/address boundaries and per-option/response-shape rejection.
+  Distinguish redirects from HTTP errors. Existing independent mixed-history and concurrency test models remain intact.
+
+Replayed a selected subset of the supplied Survived mutants directly against the named focused Vitest suite,
+using the original Stryker replacement/location on isolated copies. This is a reproducible **subset replay**, not a
+fresh Stryker score: the evidence package includes the per-mutant records and replay script. Review remaining
+survivors by their security effect, not by number. For example, removing SQLite's explicit synchronous setting
+can be observationally equivalent on a runtime whose default is already FULL; that is not proof of durability
+on all supported platforms. Real disk failure remains a separate qualification.
+
+The two original RuntimeError mutants replace the constant flag INSERT/DELETE SQL with empty strings
+(store-sqlite.ts IDs 787/788 in this run). Both caused a native SIGSEGV in the mutated test worker after reattempts.
+That is not an ordinary assertion kill or evidence that unmutated SQLite crashes. Keep them visible, never count
+them as detected; no new runtime error should pass by default. Most timeouts originated in deliberately mutated
+loops/retry or audit history processing. Report them separately from assertion kills.
+
+No claim that 90% was achieved before a fresh full campaign. The next stage gates against the observed
+baseline and ratchets after reviewed campaigns, not by suppressing survivors. The remaining 860 survivors and
+175 no-coverage results in the original report are not 1,035 proven production defects.
