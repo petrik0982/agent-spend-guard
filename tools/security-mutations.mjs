@@ -13,6 +13,14 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mutations = [
   {
+    id: "M-GUARD-DUPLICATE-HORIZON",
+    file: "src/guard.ts",
+    before: "now - Math.max(DAY_MS, this.policy.duplicateWindowSeconds * 1000)",
+    after: "now - DAY_MS",
+    test: "test/specification/signer-contract.test.ts",
+    expected: "guard honors long duplicate windows",
+  },
+  {
     id: "M-SIGNER-DUPLICATE",
     file: "src/signer/service.ts",
     before: "...r, url: input.url,",

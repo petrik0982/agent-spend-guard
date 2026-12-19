@@ -270,13 +270,18 @@ export class SpendGuard {
     return input;
   }
 
+  /** Duplicate protection may need older retained rows than the daily budget. */
+  private decisionHistoryStart(now: number): number {
+    return now - Math.max(DAY_MS, this.policy.duplicateWindowSeconds * 1000);
+  }
+
   private decide(input: PaymentInput, approved: boolean): Decision {
     const halted = this.haltedReason();
     if (halted !== undefined) return { action: "deny", code: "HALTED", message: `spending is halted: ${halted}` };
     const now = this.now();
     return this.store.atomically((tx) => {
       tx.presumeSpent(now - DAY_MS);
-      const d = evaluate(this.policy, input, { records: tx.since(now - DAY_MS), now, lifetime: tx });
+      const d = evaluate(this.policy, input, { records: tx.since(this.decisionHistoryStart(now)), now, lifetime: tx });
       return d.action === "approve" && approved ? { action: "allow" as const } : d;
     });
   }
@@ -343,7 +348,7 @@ export class SpendGuard {
     const id = randomUUID();
     const reserved = this.store.atomically((tx) => {
       tx.presumeSpent(now - DAY_MS);
-      const d = evaluate(this.policy, input, { records: tx.since(now - DAY_MS), now, lifetime: tx });
+      const d = evaluate(this.policy, input, { records: tx.since(this.decisionHistoryStart(now)), now, lifetime: tx });
       const ok = d.action === "allow" || (d.action === "approve" && approved);
       if (!ok) return d;
       const rec: SpendRecord = {

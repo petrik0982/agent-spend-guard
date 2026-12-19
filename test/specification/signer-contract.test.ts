@@ -237,6 +237,74 @@ describe("independent signer product contract", () => {
   it("does not invoke the key on a mathematically empty authorization interval", async () => {
     await runHistory([request(1, { earliest: 60, latest: 60 }), request(1)], "memory");
   });
+  it("guard honors long duplicate windows over retained settlement history", async () => {
+    const store = new MemoryStore();
+    const policy = { ...makePolicy(false, (2 * DAY) / 1000), requireResourceHostMatch: false };
+    const url = "https://example.invalid/";
+    store.atomically((tx) =>
+      tx.insert({
+        id: "old-payment",
+        state: "settled",
+        createdAt: START,
+        expiresAt: START + 60_000,
+        network: "eip155:84532",
+        asset: assets[0],
+        amount: "2",
+        payTo: payee,
+        host: "example.invalid",
+        url,
+        scheme: "exact",
+      }),
+    );
+    let now = START + DAY + 1;
+    const guard = new SpendGuard({ policy, store, now: () => now, allowAnyHost: true, allowAnyPayee: true });
+    const hook: { before?: (c: never) => Promise<unknown> } = {};
+    const client = {
+      registerPolicy: () => client,
+      onBeforePaymentCreation: (cb: (c: never) => Promise<unknown>) => {
+        hook.before = cb;
+        return client;
+      },
+      onAfterPaymentCreation: () => client,
+      onPaymentCreationFailure: () => client,
+      onPaymentResponse: () => client,
+    };
+    guard.attach(client as never);
+    const pay = () =>
+      hook.before!({
+        paymentRequired: { resource: { url } },
+        selectedRequirements: {
+          network: "eip155:84532",
+          asset: assets[0],
+          amount: "2",
+          payTo: payee,
+          scheme: "exact",
+          maxTimeoutSeconds: 60,
+        },
+      } as never);
+    expect(await pay()).toMatchObject({ abort: true, reason: expect.stringContaining("DUPLICATE") });
+    expect(guard.stats().assets[0]!.used24h).toBe("0");
+    now = START + 2 * DAY;
+    expect(await pay()).toBeUndefined();
+  });
+  it("preserves the lifetime cap across successive daily windows", async () => {
+    await runHistory(
+      [
+        request(1, { agent: "a", amount: 3 }),
+        { kind: "advance", ms: DAY },
+        request(2, { agent: "a", amount: 3 }),
+        { kind: "advance", ms: DAY },
+        request(3, { agent: "a", amount: 3 }),
+        { kind: "advance", ms: DAY },
+        request(4, { agent: "a", amount: 3 }),
+        { kind: "restart" },
+        { kind: "advance", ms: DAY },
+        request(5, { agent: "a", amount: 2 }),
+        request(6, { agent: "a", amount: 1 }),
+      ],
+      "sqlite",
+    );
+  });
   it("guard stats use the same strict rolling boundary as payment admission", () => {
     const store = new MemoryStore();
     const policy = makePolicy(false);
