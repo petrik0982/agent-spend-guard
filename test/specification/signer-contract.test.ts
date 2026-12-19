@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { SignerService, sha256Hex, type SignerPolicy } from "../../src/signer/index.js";
+import { SignerDenied, SignerService, sha256Hex, type SignerPolicy } from "../../src/signer/index.js";
 import { MemoryStore, type SpendStore } from "../../src/store.js";
 import { SqliteStore } from "../../src/store-sqlite.js";
 import { SpendGuard } from "../../src/index.js";
@@ -73,7 +73,11 @@ const typed = (r: Request, now: number) => ({
 
 const decimal = (n: number, decimals: number) => (n / 10 ** decimals).toFixed(decimals).replace(/\.?0+$/, "");
 
-async function runHistory(actions: Action[], backend: "memory" | "sqlite", duplicateSeconds = 5) {
+type Observations = { histories: number; steps: number; outcomes: Map<string, number>; adjacent: Set<string> };
+
+async function runHistory(actions: Action[], backend: "memory" | "sqlite", duplicateSeconds = 5, observations?: Observations) {
+  if (observations) observations.histories++;
+  let previous = "initial";
   const model = new ProductModel(duplicateSeconds * 1000);
   const dir = backend === "sqlite" ? mkdtempSync(join(tmpdir(), "asg-spec-")) : undefined;
   const open = () => (dir ? new SqliteStore(join(dir, "ledger.db")) : new MemoryStore());
@@ -103,15 +107,21 @@ async function runHistory(actions: Action[], backend: "memory" | "sqlite", dupli
   try {
     for (const [index, action] of actions.entries()) {
       const context = `backend=${backend}, step=${index}, prefix=${JSON.stringify(actions.slice(0, index + 1))}`;
+      let outcome: string = action.kind;
       if (action.kind === "pay") {
         const expected = model.pay(action);
         failProvider = action.providerFails;
         const before = keyCalls;
         const result = await signer.signTypedData(action.agent, typed(action, actualTime)).then(
-          () => true,
+          (value) => {
+            expect(value, context).toBe(signature);
+            outcome = "SIGNED";
+            return true;
+          },
           (error: unknown) => {
             // Unexpected exceptions are not equivalent to an intentional policy refusal.
-            expect(error, context).toHaveProperty("name", "SignerDenied");
+            if (!(error instanceof SignerDenied)) throw new Error(context, { cause: error });
+            outcome = error.code;
             return false;
           },
         );
@@ -131,6 +141,12 @@ async function runHistory(actions: Action[], backend: "memory" | "sqlite", dupli
           signer = build();
         }
       }
+      if (observations) {
+        observations.steps++;
+        observations.outcomes.set(outcome, (observations.outcomes.get(outcome) ?? 0) + 1);
+        observations.adjacent.add(previous + " -> " + outcome);
+      }
+      previous = outcome;
       const stats = signer.stats();
       expect(Boolean(stats.halted), context).toBe(model.stopped);
       for (const [i, agent] of (["a", "b"] as const).entries()) {
@@ -244,11 +260,23 @@ describe("independent signer product contract", () => {
   });
   for (const backend of ["memory", "sqlite"] as const) {
     it(`generated mixed histories predict admission, provider calls and dashboard balances (${backend})`, async () => {
+      const observations: Observations = { histories: 0, steps: 0, outcomes: new Map(), adjacent: new Set() };
+      const params = parameters();
       await fc.assert(
         fc.asyncProperty(fc.array(actions, { minLength: 5, maxLength: 65 }), async (history) => {
-          await runHistory(history, backend);
+          await runHistory(history, backend, 5, observations);
         }),
-        parameters(),
+        params,
+      );
+      console.info(
+        JSON.stringify({
+          campaign: backend,
+          seed: params.seed,
+          histories: observations.histories,
+          steps: observations.steps,
+          observedOutcomes: Object.fromEntries([...observations.outcomes.entries()].sort()),
+          distinctAdjacentOutcomes: observations.adjacent.size,
+        }),
       );
     }, 60_000);
   }

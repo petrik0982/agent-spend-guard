@@ -36,6 +36,15 @@ jobs:
       - run: npm run build
       - run: npm run coverage
       - run: npm run attacks
+      - name: additional specification seed
+        if: matrix.node == '24'
+        env:
+          FC_SEED: "20261219"
+          FC_RUNS: "500"
+        run: |
+          set -o pipefail
+          mkdir -p reports
+          npm run test:specification 2>&1 | tee reports/specification.txt
       - name: targeted security mutations
         if: matrix.node == '24'
         run: |
@@ -48,6 +57,7 @@ jobs:
           path: |
             coverage/coverage-summary.json
             reports/security-mutations.txt
+            reports/specification.txt
           if-no-files-found: ignore
       # docs/ATTACKS.md is generated; if the code's behaviour changed, the committed table is stale.
       - name: attack table is up to date

@@ -1,0 +1,42 @@
+name: specification exploration
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Signed 32-bit fast-check seed (leave empty to use UTC date)"
+        required: false
+        type: string
+  schedule:
+    - cron: "24 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: explore new histories; retain reproducible evidence
+        env:
+          REQUESTED_SEED: ${{ inputs.seed }}
+          FC_RUNS: "1000"
+        run: |
+          set -o pipefail
+          mkdir -p reports
+          export FC_SEED="${REQUESTED_SEED:-$(date -u +%Y%m%d)}"
+          printf 'commit=%s\nFC_SEED=%s\nFC_RUNS=%s\n' "$GITHUB_SHA" "$FC_SEED" "$FC_RUNS" | tee reports/specification-seed.txt
+          npm run test:specification 2>&1 | tee reports/specification.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: specification-evidence
+          path: reports/specification*.txt
+          if-no-files-found: ignore
