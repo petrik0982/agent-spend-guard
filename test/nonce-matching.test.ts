@@ -7,7 +7,7 @@
  * "settled" and the other "disputed". Matching by nonce keeps each receipt with its own signature.
  * The test drives the SDK hooks by hand because a real HTTP server cannot be told to answer in a chosen order.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MemoryStore, SpendGuard, usdc } from "../src/index.js";
 import type { SpendRecord } from "../src/index.js";
 import { BASE_SEPOLIA, PAY_TO, USDC_BASE_SEPOLIA } from "../examples/mock-x402-server.js";
@@ -90,12 +90,12 @@ describe("responses are matched by nonce", () => {
     expect(log.find((e) => e.event === "payment_settlement_failed")!.data.id).toBe(signedIds[0]);
   });
 
-  it("a response whose nonce is unknown falls back to arrival order", async () => {
+  it("a response whose nonce is unknown cannot touch another authorization", async () => {
     const s = setup();
     await s.before();
     await s.signed(N1);
     await s.response("0x" + "99".repeat(32), ok("0xtx"));
-    expect(s.rows().map((r) => r.state)).toEqual(["settled"]);
+    expect(s.rows().map((r) => r.state)).toEqual(["signed"]);
   });
 
   it("a nonce is used once: a replayed response does not settle a second record", async () => {
@@ -107,8 +107,60 @@ describe("responses are matched by nonce", () => {
     await s.response(N1, ok("0xa"));
     await s.response(N1, ok("0xb")); // replay of the same nonce
     const states = s.rows().map((r) => r.state);
-    expect(states.filter((x) => x === "settled")).toHaveLength(2); // second one fell back to order and took the other record
-    expect(new Set(s.rows().map((r) => r.txHash)).size).toBe(2);
+    expect(states.filter((x) => x === "settled")).toHaveLength(1);
+    expect(s.rows().find((r) => r.nonce === N2)?.state).toBe("signed");
+    expect(s.rows().find((r) => r.nonce === N1)?.txHash).toBe("0xa");
+    await s.response(N2, ok("0xc"));
+    expect(s.rows().find((r) => r.nonce === N2)?.txHash).toBe("0xc");
+  });
+
+  it("a missing nonce cannot settle a nonce-bearing signature or an unsigned reservation", async () => {
+    const s = setup();
+    await s.before();
+    await s.signed(N1);
+    await s.before();
+    await s.response("", ok("0xbad"));
+    expect(
+      s
+        .rows()
+        .map((r) => r.state)
+        .sort(),
+    ).toEqual(["reserved", "signed"]);
+    await s.response(N1, ok("0xgood"));
+    expect(s.rows().find((r) => r.nonce === N1)?.txHash).toBe("0xgood");
+  });
+
+  it("a repeated after-sign callback does not claim a second reservation", async () => {
+    const s = setup();
+    await s.before();
+    await s.signed(N1);
+    await s.before();
+    await s.signed(N1);
+    expect(
+      s
+        .rows()
+        .map((r) => r.state)
+        .sort(),
+    ).toEqual(["reserved", "signed"]);
+  });
+
+  it("a write-ahead failure removes only its own reservation from the queue", async () => {
+    const s = setup();
+    await s.before();
+    const first = s.rows()[0]!.id;
+    const append = s.guard.audit.append.bind(s.guard.audit);
+    const spy = vi.spyOn(s.guard.audit, "append").mockImplementation((event, data) => {
+      if (event === "payment_reserved") throw new Error("disk failure");
+      return append(event, data);
+    });
+    try {
+      expect(await s.before()).toMatchObject({ abort: true });
+    } finally {
+      spy.mockRestore();
+    }
+    await s.signed(N1);
+    expect(s.rows().find((r) => r.id === first)?.state).toBe("signed");
+    expect(s.rows().filter((r) => r.state === "failed")).toHaveLength(1);
   });
 
   it("with no nonce in the payload the old order-of-arrival behaviour is kept", async () => {

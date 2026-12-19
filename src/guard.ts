@@ -371,7 +371,7 @@ export class SpendGuard {
     // Write-ahead rule: no signature without a record that it was about to be made. If the record cannot be
     // written, give the reservation back (nothing is signed yet) and refuse.
     if (!this.tryAudit("payment_reserved", { id, ...view })) {
-      this.take(url, r);
+      this.forget(id);
       this.store.atomically((tx) => tx.update(id, { state: "failed" }));
       return this.auditUnavailable();
     }
@@ -496,11 +496,13 @@ export class SpendGuard {
     r: { network: string; asset: string; amount: string; payTo: string },
     payload?: { payload?: Record<string, unknown> },
   ) {
+    const nonce = this.nonceOf(payload);
+    // A repeated callback for an authorization must not claim the next unsigned reservation.
+    if (nonce !== undefined && this.byNonce.has(nonce)) return;
     // identical payments can be in flight at once: mark the first reserved id that is not signed yet
     const entry = this.pending.get(this.key(url, r))?.find((x) => !this.signedIds.has(x.id));
     const id = entry?.id;
     if (!entry || !id) return;
-    const nonce = this.nonceOf(payload);
     const facts = this.authFacts(payload);
     if (nonce !== undefined && !this.byNonce.has(nonce)) {
       entry.nonce = nonce;
@@ -538,7 +540,7 @@ export class SpendGuard {
     const nonce = this.nonceOf(payload);
     // By nonce when we know it: with two identical payments in flight, the response that arrives first is not necessarily
     // the one that was signed first, and matching by arrival order would settle the wrong record.
-    const id = (nonce !== undefined ? this.takeByNonce(nonce) : undefined) ?? this.take(url, r);
+    const id = nonce !== undefined ? this.takeByNonce(nonce) : this.takeWithoutNonce(url, r);
     if (!id) return;
     // The receipt comes from the resource server, the same party that holds the signed authorization and may submit it to
     // the chain itself until it expires. For the "exact" scheme the amount is part of the signature, so a receipt can neither
@@ -588,16 +590,17 @@ export class SpendGuard {
     }
   }
 
-  private take(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
+  private takeWithoutNonce(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
     this.sweepPending(this.now());
     const k = this.key(url, r);
     const q = this.pending.get(k);
-    const entry = q?.shift();
-    if (entry) {
-      this.signedIds.delete(entry.id);
-      if (entry.nonce !== undefined) this.byNonce.delete(entry.nonce);
-    }
-    if (q && q.length === 0) this.pending.delete(k);
+    // Arrival order is only a fallback for a signature that itself had no nonce, never for an unsigned reservation
+    // or a different authorization. A missing, unknown or replayed nonce does not identify any other payment.
+    const i = q?.findIndex((entry) => entry.nonce === undefined && this.signedIds.has(entry.id)) ?? -1;
+    if (!q || i < 0) return undefined;
+    const [entry] = q.splice(i, 1);
+    if (entry) this.signedIds.delete(entry.id);
+    if (q.length === 0) this.pending.delete(k);
     return entry?.id;
   }
 

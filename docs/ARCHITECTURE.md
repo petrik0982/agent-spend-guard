@@ -44,7 +44,7 @@ spent without our knowledge). Only `failed` (a signature was never made) and rec
 1. `registerPolicy`: drop payment options the stateless rules refuse (`options_filtered`), so the client can fall back to a fair one.
 2. `onBeforePaymentCreation`: build the input (real request URL and host), run `evaluate`; if a human is needed, ask the
    approver (with a timeout); then **reserve inside the same atomic section that re-checks the budget** (`payment_reserved`).
-3. `onAfterPaymentCreation`: mark the first unsigned reservation for this payment `signed` and remember the authorization nonce of that signature. Later responses are matched by nonce (arrival order is only the fallback for schemes without one).
+3. `onAfterPaymentCreation`: mark the first unsigned reservation for this payment `signed` and remember the authorization nonce of that signature. Later responses are matched by nonce. Unknown/replayed nonces are ignored; a missing nonce can match only an already signed, nonce-less entry in arrival order. A repeated sign hook for a tracked nonce cannot claim another reservation.
 4. `onPaymentCreationFailure`: mark it `failed` (`payment_failed_before_signing`).
 5. `onPaymentResponse`: the receipt is written by the resource server, which holds the signed authorization, so it is
    evidence and never an input to the books. `success` goes to `settled` at the full reserved amount (a different

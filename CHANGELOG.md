@@ -6,6 +6,7 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 ## [Unreleased]
 
 ### Fixed
+- **BREAKING (hook correlation):** unknown, replayed or missing authorization nonces no longer consume another payment's reservation. The nonce-less arrival-order fallback applies only to signatures that had no nonce; a failed write-ahead audit removes its own reservation, not the oldest one.
 - **BREAKING (runtime configuration):** policy controls reject non-boolean values, non-array lists and null numeric limits; the resolved policy is an immutable snapshot, including nested arrays and asset rules. Change config by creating a new guard or signer, not by mutating a live policy.
 - A failure before signing released the OLDEST pending payment with the same URL, payee and amount, even one that was already signed and waiting for its receipt. That signature could still be spent, yet its budget was freed. Found by the new property tests; now only an unsigned reservation is released. Also: refusal messages no longer throw on typed data whose `primaryType` is an object without a prototype.
 
