@@ -28,6 +28,10 @@ const EXPECTED_FIELDS = [
   { name: "validBefore", type: "uint256" },
   { name: "nonce", type: "bytes32" },
 ] as const;
+// The parser hands this canonical schema to the account adapter. A readonly TypeScript tuple is mutable at runtime;
+// never let an adapter or a consumer of the parser alter the validator's schema for the next request.
+for (const field of EXPECTED_FIELDS) Object.freeze(field);
+Object.freeze(EXPECTED_FIELDS);
 
 export interface ParsedAuthorization {
   chainId: number;

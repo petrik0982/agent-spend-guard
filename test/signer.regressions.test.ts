@@ -173,3 +173,22 @@ describe("pins for behaviour that is easy to lose without noticing", () => {
     expect(AuditLog.verifyEntries([e1, e2, e4]).ok).toBe(false);
   });
 });
+
+describe("signing schema is not shared mutable state", () => {
+  it("a consumer of the parser cannot alter the canonical schema used on subsequent requests", () => {
+    const now = 1_800_000_000_000;
+    const first = parseTransferAuthorization(typedData(now));
+    // The signer adapter is trusted, but it must not accidentally change the validator for all subsequent requests.
+    const fields = first.typedData.types.TransferWithAuthorization as unknown as { name: string; type: string }[];
+    try {
+      fields[0]!.type = "uint256";
+    } catch (err) {
+      // An immutable snapshot is also acceptable.
+      expect(err).toBeInstanceOf(TypeError);
+    }
+    expect(parseTransferAuthorization(typedData(now)).typedData.types.TransferWithAuthorization[0]).toEqual({
+      name: "from",
+      type: "address",
+    });
+  });
+});

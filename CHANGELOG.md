@@ -6,6 +6,7 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 ## [Unreleased]
 
 ### Fixed
+- Freeze the canonical EIP-3009 type descriptor at runtime so a parser consumer or account adapter cannot modify the schema used to validate later requests.
 - **BREAKING (operator control):** an empty halt reason still stops spending; a resume whose audit write fails leaves the flag set. The signer rechecks halt before invoking the key and withholds an in-flight result if a halt is observed while the provider is signing (the signature remains charged). Already delivered signatures cannot be revoked.
 - SQLite pruning retains unresolved signed/disputed rows until the guard has folded them into lifetime totals. Pruning before the next payment or after a shutdown no longer forgets those signatures.
 - **BREAKING (hook correlation):** unknown, replayed or missing authorization nonces no longer consume another payment's reservation. The nonce-less arrival-order fallback applies only to signatures that had no nonce; a failed write-ahead audit removes its own reservation, not the oldest one.
