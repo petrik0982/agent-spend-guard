@@ -5,11 +5,18 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 
 ## [Unreleased]
 
+### Audit follow-up (third review)
+
+- **BREAKING:** SQLite schema 4 adds exact transactional signer accounting projections. One-way migration; take an offline backup and stop all writers before upgrade. Wallet-wide and per-agent accounting preserve strict time boundaries and arbitrary-precision amounts.
+- Optional programmatic AWS KMS secp256k1 adapter, with real-provider and Base Sepolia acceptance commands; no AWS SDK dependency or mainnet certification.
+- Offline pinned-anchor backup/restore, projection integrity check and fail-closed stale checkpoint rejection. Actual physical storage qualification and independently authenticated checkpoint retention are operator requirements.
+- Expanded load profiles and multiprocess wallet lifetime test; fresh Stryker matrix and container vulnerability/secret scan; external acceptance remains separate. See docs/AUDIT3-STATUS.md.
+
 ### Audit follow-up (second review)
 - **BREAKING:** durable signing and ambiguous records, monotonic terminal transitions, conservative handling of external provider errors and exact operation identity for the official x402 client. SQLite schema 3 is an in-place, one-way migration. Do not downgrade or prune signer history.
 - **BREAKING:** complete audit history and exact checkpoint validation, short-write rejection, finalized-unused refunds only, stricter remote HTTP response limits and runtime configuration.
 - Optional wallet-wide policy, durable halt epochs, production-profile downgrade protection, domain pins, provider/HTTP concurrency limits and strict clock checks.
-- Strict profile requires an external account, durable ledger, keyed audit and mTLS; it checks returned signatures and refuses unmatched audit checkpoints. It is not a shipped KMS adapter or mainnet certification.
+- Strict profile requires an external account, durable ledger, keyed audit and mTLS; it checks returned signatures and refuses unmatched audit checkpoints. The later AWS adapter is a separate programmatic integration, not mainnet certification.
 - Isolated signer runtime lockfile, offline config validation, admission benchmark, runtime CI/SBOM job, independent two-agent provider model and abrupt process-death recovery test. See docs/AUDIT2-STATUS.md.
 
 ### Fixed

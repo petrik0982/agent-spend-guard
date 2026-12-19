@@ -1,0 +1,39 @@
+# Third audit follow-up — acceptance ledger
+
+Baseline: owner-confirmed main dab0664ea74d4ef391bff5fce0ba2415dba4c1b8. Date: 2026-12-19.
+The six stages are successive integration branches under petrik0982/audit3/; merge in order, not as independent
+cherry-picks. Source, lockfile, existing public imports, defaults and original tests are retained except
+documented intentional schema and safety changes. No new production dependency is introduced.
+
+| Stage | Implemented and locally exercised | External qualifications still required |
+| --- | --- | --- |
+| P0 SQLite projection | Exact text/BigInt lifetime and whole-hour totals, atomic changes, migration from v3, independent raw-ledger oracle, conservative unresolved exposure. | Upgrade a representative backup; measure actual storage and worst-case workloads. |
+| P1 AWS KMS | Programmatic pinned secp256k1 account, DER/low-S and signature recovery, conservative provider errors. CLI-based isolated real-provider smoke and testnet harness. | Real KMS public key/Sign/CloudTrail, real IAM-denial and response-loss drills, actual infrastructure outage. Standalone CLI is unchanged. |
+| P2 recovery | Halted, checkpoint-pinned source snapshot, integrity and projection check, rotated HMAC audit; restore into fresh directory. Source file deletion, stale head, corruption, wrong key and actual SQLITE_FULL tests. | External checkpoint service and real disk/power failure staging qualification; RPO/RTO, source events missing after backup cannot be recovered. |
+| P3 load and validation | 1k–1M history load, dense boundary and audit profiles, independent two-backend specification, multiprocess wallet lifetime conservation, additional targeted mutations. | Real provider latency, sys/fsync and process contention on deployment hardware; no distributed SQLite support. |
+| P4 release gates | Fresh Stryker matrix includes new modules; raw outcome summaries and artifacts; signer image Trivy vulnerability and secrets gate. | Actual GitHub workflow execution on candidate, all reports reviewed; scores and scanner findings unknown until run. |
+| P5 docs and acceptance | Updated runbooks, limits, compatibility, evidence, clean git bundle and owner-run commands. | Independent audit by a separate reviewer and resolution/retest of findings. |
+
+## Evidence
+
+Local Node 24.24.0, Linux x64. All real keys in the test suite are disposable local cryptographic fixtures.
+No funds, AWS API or chain were accessed. Local typecheck, lint, build, format check, 47 files / 767 tests, and unchanged coverage floors passed. Statements 94.67%, branches 90.86%, functions 96.60%, lines 96.92%. With FC_SEED=20261219 and FC_RUNS=1000, 21 specification tests and three projection tests passed, including 12,053 steps per store in the mixed history model. The mock attack table was reproduced unchanged using the Node tsx loader; npm pack dry run succeeded (85,377 bytes compressed, 49 files). Docker acceptance is still an owner-run gate. See [scaling measurements](AUDIT3-SCALING.md),
+[AWS KMS acceptance](AWS-KMS.md), [recovery](RECOVERY.md) and [independent review](INDEPENDENT-REVIEW.md).
+
+The prior main's CI/CodeQL/secrets/specification were confirmed by the owner. Do not apply those conclusions to
+this candidate. All 27 targeted mutants were killed by their named assertions; these are deliberate named security regressions, not a Stryker score.
+The complete fresh Stryker campaign is configured without incremental reuse. Installation in the local sandbox
+failed because the registry packages are not in the offline npm cache; GitHub or the owner's network is required.
+Docker and Trivy are not installed here; no candidate container report exists yet.
+The scan uses a checksum-pinned scanner release and freshly retrieved vulnerability DB; a failed scan is not waived.
+No new independent external audit has been performed. The explicit independent reviewer charter is a deliverable,
+not a completed audit.
+
+## Release decision
+
+This is an offline-tested candidate, not production/mainnet certification. Run Docker and fresh Stryker, review
+all job outcomes and surviving/no-coverage mutants, build and scan the actual signer image digest, run the KMS
+and Base Sepolia test-only checks, perform staging recovery drills and obtain separate independent review before
+trusting real funds. Do not weaken the policy or delete outstanding records to satisfy any gate.
+Migration v4 is irreversible for the old binary. Halt all writers and make a consistent, independently
+verified pre-upgrade backup. Do not run a v3 signer on a v4 database.

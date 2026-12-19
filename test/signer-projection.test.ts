@@ -146,6 +146,7 @@ describe("exact SQLite signer projection", () => {
       s.atomically((tx) => {
         tx.insert(row("old", { state: "settled", createdAt: NOW - 3 * DAY, expiresAt: NOW - 3 * DAY + 1 }));
         tx.insert(row("edge", { createdAt: NOW - DAY }));
+        tx.insert(row("edge-2", { createdAt: NOW - DAY }));
         tx.insert(row("pending", { state: "ambiguous", createdAt: NOW - 3 * DAY }));
         tx.insert(row("current", { amount: "999999999999999999999999999999" }));
       });

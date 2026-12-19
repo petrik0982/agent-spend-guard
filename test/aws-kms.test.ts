@@ -74,7 +74,7 @@ describe("AWS KMS adapter (cryptographic fixture, not a live KMS call)", () => {
     await expect(kms.signTypedData({ ...data, primaryType: "Permit" })).rejects.toBeInstanceOf(DefinitelyNotSignedError);
     expect(calls()).toBe(0);
   });
-  it.each(["timeout", "wrong key", "bad DER", "zero scalar", "wrong signature"] as const)(
+  it.each(["timeout", "provider claims definitive", "wrong key", "bad DER", "zero scalar", "wrong signature"] as const)(
     "does not refund a %s outcome after Sign",
     async (fault) => {
       const { api, data } = fixture();
@@ -83,6 +83,7 @@ describe("AWS KMS adapter (cryptographic fixture, not a live KMS call)", () => {
           ...api,
           sign: async (args) => {
             if (fault === "timeout") throw new Error("timeout");
+            if (fault === "provider claims definitive") throw new DefinitelyNotSignedError("untrusted provider claim");
             const good = await api.sign(args);
             if (fault === "wrong key") return { ...good, KeyId: "wrong" };
             if (fault === "bad DER") return { ...good, Signature: Buffer.from([0x30, 0]) };

@@ -129,7 +129,7 @@ Rules the signer enforces at start-up, because it is the last line of defence fo
   cannot be rewritten without that secret. Without it the signer prints a warning. In code: `auditKey` on `SpendGuard` and `SignerService` (imported from `@petrik0982/agent-spend-guard/signer`);
   verify with `AuditLog.verifyFile(path, { key, head })`;
 - **TLS (optional):** `"tls": { "certFile": "...", "keyFile": "...", "clientCaFile": "..." }` makes the signer serve HTTPS (TLS 1.2 or newer). With `clientCaFile` it also demands a client certificate signed by that CA (mutual TLS), checked during the handshake; the bearer token is still required. The agent side: `createRemoteSigner({ url, token, tls: { ca, cert, key } })`, where `ca` is the CA that issued the signer's certificate and `cert`/`key` are the agent's client certificate. Certificate verification cannot be switched off. Listening on a non-loopback address without `tls` prints a warning. Certificates are not rotated or revoked by the signer: restart it with new files;
-- **a key in a file may only serve test networks:** the signer refuses to start when a plaintext key (environment variable or `keyFile`) would serve any network that is not a known testnet; an unknown chain id counts as a main network. To accept that risk for a small hot wallet, set `"acknowledgePlaintextKeyOnMainnet": true` or start with `--i-accept-plaintext-key-on-mainnet`; the choice is written to the audit log (`signer_started.plaintextOnMainnet`). In code, `SignerService` takes any `account` that has `address` and `signTypedData`, so a KMS/HSM adapter can be plugged in with `keyProtection: "external"`; none ships with this project;
+- **a key in a file may only serve test networks:** the signer refuses to start when a plaintext key (environment variable or `keyFile`) would serve any network that is not a known testnet; an unknown chain id counts as a main network. To accept that risk for a small hot wallet, set `"acknowledgePlaintextKeyOnMainnet": true` or start with `--i-accept-plaintext-key-on-mainnet`; the choice is written to the audit log (`signer_started.plaintextOnMainnet`). In code, `SignerService` takes any `account` that has `address` and `signTypedData`, so a KMS/HSM adapter can be plugged in with `keyProtection: "external"`; the programmatic signer entry now includes a pinned [AWS KMS adapter](docs/AWS-KMS.md), with real-provider acceptance still pending; the standalone CLI still uses its existing key sources;
 - `signer:init` refuses to run without `RECEIVER_ADDRESS` in `.env`.
 
 ```ts
@@ -263,3 +263,7 @@ pins, wallet lifetime caps and mTLS. This does not constitute approval for mainn
 A fresh candidate must pass [operator acceptance](docs/OPERATIONS.md), including the independent specification
 campaign, targeted mutations and real Docker build. See [audit follow-up status](docs/AUDIT2-STATUS.md) for
 measured evidence, remaining limitations and migration instructions. Keep policy, audit and SQLite backups together.
+
+### Latest audit follow-up
+
+See [status and acceptance evidence](docs/AUDIT3-STATUS.md), [SQLite scaling](docs/AUDIT3-SCALING.md), [AWS KMS](docs/AWS-KMS.md) and [offline recovery](docs/RECOVERY.md). The new schema v4 is one-way; stop signers and back up before upgrading. Actual external acceptance and independent deployment audit are separate release gates.

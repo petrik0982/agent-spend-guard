@@ -136,3 +136,12 @@ This is not a new Stryker score.
 21/21 targeted mutants were killed. The gate restores and tests the clean baseline first, identifies full test names
 and requires failure of the named assertions, not only a process exit code. Timeouts and unrelated exceptions do not count.
 This is separate from Stryker. The historical module-level Stryker measurements above have not been refreshed.
+
+
+## Third audit follow-up
+
+The fresh Stryker matrix now covers projected accounting, AWS KMS and recovery in addition to the earlier
+modules. Incremental reuse is disabled; each job publishes raw counts and HTML/JSON evidence, including
+survivors and uncovered mutants. The targeted gate exercises the independent legacy and SQLite paths,
+group counts and exact boundaries, provider ambiguity and backup manifest integrity.
+See [AUDIT3-STATUS.md](AUDIT3-STATUS.md). The historical Stryker scores above do not certify this candidate.

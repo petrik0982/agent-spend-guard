@@ -31,12 +31,10 @@ What this project does **not** protect against. If one of these matters to you, 
 
 ## Not built yet
 
-- **A KMS/HSM adapter.** The signer accepts any account that reports an address and signs EIP-712 data
-  (`keyProtection: "external"`), but no adapter for AWS KMS, Google Cloud KMS, Azure Key Vault or a hardware module is
-  written or tested here; that is weeks of work against a real service, and an untested adapter would be worse than none.
-  Until one exists the signer reads its key from an environment variable or a file, and refuses to serve a main network
-  with it unless the operator acknowledges the risk by name. The container is hardened, but a key on disk is a key on
-  disk. Do not use a mainnet key.
+- **Live KMS/HSM certification.** A programmatic AWS KMS secp256k1 adapter is included; see [AWS-KMS.md](AWS-KMS.md).
+  Actual AWS/testnet acceptance and provider outage drills are pending. Google, Azure and hardware module
+  adapters are not supplied. The standalone CLI still reads a key from the environment or a file. Do not use a
+  mainnet key. The strict application integration needs external credentials, mTLS and persistent independent audit checkpoints.
 - **TLS has no certificate management.** The signer can serve HTTPS and demand client certificates, but it does not
   reload certificates without a restart, check revocation lists, or pin the client certificate to an agent (any
   certificate from the trusted CA plus a valid token works). It was tested with throw-away certificates, not against a

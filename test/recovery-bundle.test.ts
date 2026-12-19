@@ -112,7 +112,8 @@ it("rejects rollback, tampered or truncated backup bytes, bad audit key, project
     writeFileSync(ledger, readFileSync(ledger).subarray(0, 100));
     expect(() => restoreSignerBackup(backup, join(dir, "truncated"), anchor, anchor.head, key)).toThrow("hash mismatch");
     copyFileSync(saved, ledger);
-    writeFileSync(join(backup, "manifest.json"), "{}");
+    const manifest = join(backup, "manifest.json");
+    writeFileSync(manifest, readFileSync(manifest, "utf8") + " ");
     expect(() => restoreSignerBackup(backup, join(dir, "tampered"), anchor, anchor.head, key)).toThrow("manifest");
   } finally {
     rmSync(dir, { recursive: true, force: true });

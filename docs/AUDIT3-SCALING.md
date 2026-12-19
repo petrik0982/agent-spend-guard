@@ -14,7 +14,7 @@ grow with history. Do not downgrade or prune a signer's ledger. Guard pruning up
 settled rows while retaining the historical guard totals. The added indexes/projection trade disk and insertion cost
 for read latency; do not deploy with disk limits chosen for v3 without measurement.
 
-## Offline measurements (Node 24.24.0, Linux x64)
+## Initial P0 measurements (Node 24.24.0, Linux x64)
 100 agents, ten concurrent admissions, 100 samples each, mock provider and in-memory audit; 50% of source history
 within a rolling day, 50% older. History generated in batches, SQLite synchronous FULL; no network or real funds.
 
@@ -34,6 +34,17 @@ The source-ledger property compares arbitrary states, transition/rollback schedu
 large BigInt amounts, per-agent and aggregate wallet metrics. Existing independently generated signer histories
 and real multiprocess tests remain unchanged. New security mutations deliberately omit outstanding exposure,
 include the excluded daily boundary, or shorten the SQLite duplicate window.
+
+## Final implementation, repeated baseline
+
+Re-run after the partial-hour improvement, concurrent with other verification processes. Samples remain
+100 per profile; CPU and RSS depend on the environment and concurrent tests.
+
+| History rows | p50 ms | p95 ms | p99 ms | Admissions/s | RSS MiB | Disk MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 4.96 | 9.61 | 11.47 | 1,089.88 | 77.8 | 4.9 |
+| 100,000 | 5.04 | 8.64 | 9.57 | 1,115.79 | 106.7 | 83.9 |
+| 1,000,000 | 4.94 | 8.80 | 9.91 | 1,139.69 | 145.0 | 764.3 |
 
 ## Expanded profiles
 

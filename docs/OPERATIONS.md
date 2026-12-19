@@ -122,3 +122,14 @@ npm sbom --prefix runtime --omit=dev --sbom-format cyclonedx
 The synthetic benchmark reports admission latency, throughput, memory, disk size, startup and stats duration for
 both stores; it does not include actual KMS, TLS or filesystem contention. Lifetime policies can still scan historical
 rows. Calibrate limits and latency on the target hardware before deployment. See [AUDIT2-STATUS.md](AUDIT2-STATUS.md).
+
+
+## Third audit: scaling and acceptance
+
+Use [AUDIT3-SCALING.md](AUDIT3-SCALING.md) for the exact benchmark profiles and limitations.
+Before any upgrade to SQLite v4, halt, stop all writers and take a consistent backup. Once migrated, use the
+[offline anchored recovery procedure](RECOVERY.md); do not reuse an old backup with a newer trusted head.
+For a test-only AWS KMS key and actual Base Sepolia acceptance use [AWS-KMS.md](AWS-KMS.md).
+The standalone signer container is scanned by `container-scan.yml` against HIGH/CRITICAL vulnerabilities and secrets.
+A failed scan or missing report is not a green gate; review and remediate before release.
+The latest acceptance matrix and independent review scope are in [AUDIT3-STATUS.md](AUDIT3-STATUS.md).

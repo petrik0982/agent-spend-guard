@@ -1,7 +1,7 @@
 # Second audit response — qualification and residual risk
 
 Baseline: 8b3dc9e0e1c0c89fd51f48023d1c4bc64ed998c8 (owner-confirmed main). Review date: 2026-12-19.
-This file is the scope ledger for the second audit, not an external security certificate. The candidate retains the
+This file is the historical scope ledger for the second audit, not an external security certificate. See [AUDIT3-STATUS.md](AUDIT3-STATUS.md) for the next candidate. The candidate retains the
 public npm entries and existing default client workflow where consistent with safety; see intentional changes in
 CHANGELOG.md. All three branches are successive integration stages, not independent cherry-picks.
 

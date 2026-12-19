@@ -1,6 +1,10 @@
 # Coverage baseline
 
-## Current candidate, 2026-12-19
+## Third audit candidate, 2026-12-19
+
+Node 24.24.0, Vitest 5.1.2: 47 files, 767 tests passed. Statements 94.67%, branches 90.86%, functions 96.60%, lines 96.92%; unchanged floors. The expanded code covers new security and recovery paths and the new coverage denominator is larger than the earlier candidate. See [AUDIT3-STATUS.md](AUDIT3-STATUS.md).
+
+## Earlier specification candidate, 2026-12-19
 
 Measured locally on Node 24.24.0, Vitest 5.1.2, with `FC_SEED=20261219 FC_RUNS=300 npm run coverage`: **40 files, 729 tests passed**. The v8 coverage floors were not lowered.
 

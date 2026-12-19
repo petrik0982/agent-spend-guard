@@ -56,7 +56,7 @@ npm run live
 The existing testnet x402 harness now optionally uses the real AWS KMS account behind a strict signer with a
 fresh SQLite ledger, HMAC audit, domain pins, and a maximum total admission of 0.003 testnet USDC per invocation.
 It checks the chain ID before using the key. The positive purchases and negative loop/approval paths use the
-existing live test; the final balance must agree with the guard's settlement records. This in-process harness
+existing live test; the final balance must agree with the guard's settlement records and on-chain authorizationState for the charged nonces; the keyed signer audit must also verify. This in-process harness
 does not test the mTLS network deployment. Do not rerun against the same wallet until earlier authorizations expire;
 this temporary ledger is expressly test-only. Use a persistent ledger and the actual mTLS service in production.
 The script uses the operator's trusted RPC/facilitator, not independent consensus verification.
