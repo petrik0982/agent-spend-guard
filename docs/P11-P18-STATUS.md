@@ -68,3 +68,22 @@ jobs. This is not the target-environment recovery time or a post-checkpoint RPO 
   production PKI integration, mainnet or externally certified security claim.
 - External audit and penetration testing have not been performed. See
   [review charter](INDEPENDENT-REVIEW.md) and [qualification gates](RELEASE-QUALIFICATION.md).
+
+
+## P18.1 acceptance correction
+
+Run 50542140379 on original P18 passed Trivy (41 vulnerability records, 0 HIGH/CRITICAL,
+0 secrets) but failed the actual image smoke because its independent schema contract
+was stale (expected v4, actual v6). The correction changes test/tooling/acceptance
+packaging and documentation only. The probe now requires v6 and its required schema
+objects and rejects incompatible or incomplete layouts. A compiled-store probe
+preflight and negative controls are in CI and Docker acceptance. Docker acceptance
+also receives the SLO tools it invokes. There is no change to signer code, financial
+semantics, dependency locks or gate thresholds.
+
+The supplied owner qualification for P18 (2026-12-19, SHA 94e17c4b17c24ba1c9d48edc3e1c819822684498)
+reported two finalized Base Sepolia payments totaling 2000 atomic units, two provider
+calls, verified keyed audit and a halted signer. Preserve that evidence unchanged.
+The exact-candidate qualification gate still requires evidence on the new SHA;
+no old report may be relabeled. New hosted checks, actual-image smoke, and independently
+reviewed chain/CloudTrail and external staging evidence remain mandatory.

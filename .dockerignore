@@ -23,3 +23,8 @@ reports
 !tools/mutation-baseline.json
 !tools/qualification-check.mjs
 !tools/qualification-check.test.mjs
+
+!tools/scale-slo.mjs
+!tools/scale-slo.test.mjs
+!tools/signer-container-probe.mjs
+!tools/signer-container-probe.test.mjs

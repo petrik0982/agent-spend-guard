@@ -15,6 +15,8 @@ COPY attacks ./attacks
 COPY tools/security-mutations.mjs tools/benchmark.mjs tools/recovery.mjs tools/recovery-drill.mjs ./tools/
 COPY tools/mutation-summary.mjs tools/mutation-summary.test.mjs tools/mutation-baseline.json tools/qualification-check.mjs tools/qualification-check.test.mjs ./tools/
 
+COPY tools/scale-slo.mjs tools/scale-slo.test.mjs tools/signer-container-probe.mjs tools/signer-container-probe.test.mjs ./tools/
+
 # `docker build --target test .` runs typecheck + the full suite and fails the build if anything breaks.
 FROM base AS test
 RUN npm run typecheck && npm test

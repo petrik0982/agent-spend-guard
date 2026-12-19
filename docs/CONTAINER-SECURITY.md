@@ -21,7 +21,7 @@ bytes in the lower layers. No builder image filesystem is inherited. The image r
 locked runtime dependency directory, package metadata, minimal user/group data and empty home/state directories.
 
 The named node account (UID/GID 1000), existing state paths, port, CLI entrypoint arguments, Node 22 major version,
-application lockfiles and SQLite v4 are preserved. Applications remain root-owned; data and home directories belong
+application lockfiles and SQLite v4 were preserved by P6 (the subsequent P13/P16 migrations bring the current schema to v6). Applications remain root-owned; data and home directories belong
 to uid/gid 1000. The compose read-only root, capability drop, tmpfs, PID/CPU/memory limits remain in place.
 On Linux ensure existing bind mounts are readable/writable by uid 1000. Do not recursively change ownership of a
 live production volume. There is intentionally no interactive shell/npm inside the image. Use external logs,
@@ -99,3 +99,23 @@ platform and Linux CI before merging; investigate any remaining findings, do not
 The owner reported P6 acceptance passed. This is owner-reported evidence, not a fresh scan of the P7 image.
 The release candidate still needs the exact-digest current vulnerability/secret scan, vendor verification and
 container restart smoke on the deployment platform. The P6.2 workflows use pinned current action releases.
+
+
+## P18.1 container smoke correction
+
+Owner-supplied CI evidence: run 50542140379, candidate
+`94e17c4b17c24ba1c9d48edc3e1c819822684498`, 2026-12-19.
+The base signature, exact-image build and Trivy report gate passed (41 vulnerability
+records, zero HIGH/CRITICAL and zero secrets). The actual-image probe then failed
+after recovering a valid synthetic signature: it still required SQLite v4 while
+the released store correctly created v6. The full workflow failed; the scan
+result alone is not release acceptance.
+
+P18.1 corrects the explicit version contract, checks required v4–v6 schema objects
+read-only on both initial signing and restart, and tests the identical probe on
+the compiled store with valid, old, future and missing-object controls. The Docker
+development/acceptance target now includes previously omitted SLO tooling and the
+new probe tests. No production code, runtime dependency lockfile, scanner
+severity threshold, secret gate, identity or isolation requirement is relaxed.
+The full container workflow must run freshly on the corrected candidate; the
+41 previous findings still require risk review at their reported severity.

@@ -5,6 +5,11 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 
 ## [Unreleased]
 
+### P18.1 container acceptance correction
+
+- Correct the stale SQLite v4 assertion in the actual-image smoke probe to the independently expected v6 contract and require the v5/v6 schema objects. Exercise the same read-only probe against compiled storage (old, future and incomplete schemas must fail).
+- Include the SLO and probe tests in the disposable Docker acceptance build and the CI tooling gate; the production runtime closure, vulnerability gate and application code are unchanged.
+
 ### P11–P18 assurance candidate
 
 - P11: observable finality polling and sealed, read-only continuation of completed testnet scenarios; no repeated payment.

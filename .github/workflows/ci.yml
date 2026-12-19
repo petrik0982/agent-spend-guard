@@ -98,7 +98,7 @@ jobs:
       - run: npm run tools:install
       - run: npm run lint
       - run: npm run format:check
-      - run: node --test tools/mutation-summary.test.mjs tools/qualification-check.test.mjs tools/scale-slo.test.mjs
+      - run: node --test tools/mutation-summary.test.mjs tools/qualification-check.test.mjs tools/scale-slo.test.mjs tools/signer-container-probe.test.mjs
       - name: Validate workflow YAML without duplicate keys
         run: |
           python3 -m venv "$RUNNER_TEMP/asg-workflow-yaml"

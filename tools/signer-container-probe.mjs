@@ -21,7 +21,34 @@ const address = (c) => "0x" + c.repeat(40);
 const asset = address("3"),
   recipient = address("2");
 
-if (phase === "init") {
+// Independent release contract: a stale or future schema stamp is a failure, not a warning.
+// The same read-only check is exercised against the compiled store before Docker acceptance.
+function verifySchema(path) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 6, "expected SQLite schema v6");
+    const objects = [
+      ["table", "signer_totals"],
+      ["table", "financial_outbox_state"],
+      ["table", "financial_outbox"],
+      ["index", "spends_unresolved_agent"],
+      ...["insert", "update", "delete"].flatMap((action) => [
+        ["trigger", "financial_spend_" + action],
+        ["trigger", "financial_flag_" + action],
+      ]),
+    ];
+    const find = db.prepare("SELECT 1 AS present FROM sqlite_schema WHERE type=? AND name=?");
+    for (const [type, name] of objects) assert.equal(find.get(type, name)?.present, 1, "missing SQLite " + type + " " + name);
+  } finally {
+    db.close();
+  }
+  console.log("PASS: SQLite v6 and required schema objects verified");
+}
+
+if (phase === "schema") {
+  assert.ok(process.argv[3], "schema preflight requires a disposable database path");
+  verifySchema(process.argv[3]);
+} else if (phase === "init") {
   assert.equal(process.getuid(), 1000);
   assert.equal(process.getgid(), 1000);
   assert.equal(userInfo().username, "node");
@@ -137,12 +164,7 @@ if (phase === "init") {
     }
     console.log("PASS: restarted CLI refuses replay and preserves exhausted lifetime budget");
   }
-  const db = new DatabaseSync(ledger, { readOnly: true });
-  try {
-    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 4);
-  } finally {
-    db.close();
-  }
+  verifySchema(ledger);
   assert.ok(AuditLog.verifyRotated(audit, { key: process.env.ASG_SMOKE_AUDIT_KEY }).ok, "persisted keyed audit must verify");
-  console.log("PASS: SQLite v4 and keyed audit verified inside runtime");
+  console.log("PASS: keyed audit verified inside runtime");
 }
