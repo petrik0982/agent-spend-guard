@@ -80,3 +80,7 @@ Any change that breaks one of these is rejected.
 | the database is busy | up to 5 s wait, then an error | open-time yes; in use partly |
 | the signer is down | the agent's payments fail and nothing is signed (same path as above) | via T4 |
 | the clock jumps | records use the injected clock in tests; real clock jumps are not simulated | **no** |
+
+### Policy snapshot
+
+Policy resolution checks runtime types as well as known keys. The resolved policy owns and freezes its arrays and asset rules; neither modifying the original configuration nor modifying the exposed snapshot is a supported hot-reload mechanism. See `test/policy-runtime.test.ts`.

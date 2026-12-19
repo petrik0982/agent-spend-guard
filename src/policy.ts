@@ -103,6 +103,15 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
     throw new Error("policy.assets must list at least one allowed asset");
   }
   assertKnownKeys(p, POLICY_KEYS, "policy");
+  // JSON has no TypeScript types. In particular the string "false" is truthy, so do not coerce controls.
+  for (const key of ["requireHttps", "allowInsecureLocalhost", "requireResourceHostMatch", "approveNewPayees"] as const) {
+    if (p[key] !== undefined && typeof p[key] !== "boolean") throw new Error(`policy.${key} must be true or false`);
+  }
+  for (const key of ["allowedHosts", "blockedHosts", "allowedPayTo", "blockedPayTo", "schemes"] as const) {
+    const list = p[key];
+    if (list !== undefined && !Array.isArray(list)) throw new Error(`policy.${key} must be a list`);
+    if (list && !list.every((item) => typeof item === "string")) throw new Error(`policy.${key} must contain strings`);
+  }
   for (const a of p.assets) {
     assertKnownKeys(a, ASSET_KEYS, `policy asset ${a.symbol ?? "?"}`);
     for (const k of ["maxPerPayment", "dailyBudget"] as const) {
@@ -136,7 +145,7 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
     }
   }
   const num = (v: number | undefined, d: number, name: string, min = 0) => {
-    const x = v ?? d;
+    const x = v === undefined ? d : v;
     if (!Number.isFinite(x) || x < min) throw new Error(`policy.${name} must be a number >= ${min}`);
     return x;
   };
@@ -151,7 +160,7 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
   const hosts = (l?: string[]) => (l ? l.map(normalizePattern) : undefined);
   const out: ResolvedPolicy = {
     assets: p.assets.map((a) => ({ ...a, asset: a.asset.toLowerCase() })),
-    schemes: p.schemes ?? ["exact"],
+    schemes: p.schemes === undefined ? ["exact"] : [...p.schemes],
     requireHttps: p.requireHttps ?? true,
     allowInsecureLocalhost: p.allowInsecureLocalhost ?? false,
     requireResourceHostMatch: p.requireResourceHostMatch ?? true,
@@ -169,6 +178,11 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
   if (ap) out.allowedPayTo = ap;
   if (bp) out.blockedPayTo = bp;
   if (p.globalDailyBudgetUsd !== undefined) out.globalDailyBudgetUsd = p.globalDailyBudgetUsd;
+  // The snapshot is public for inspection, not a hot-reload API. Freeze every descendant we use for decisions.
+  for (const asset of out.assets) Object.freeze(asset);
+  for (const list of [out.assets, out.schemes, out.allowedHosts, out.blockedHosts, out.allowedPayTo, out.blockedPayTo]) {
+    if (list) Object.freeze(list);
+  }
   Object.freeze(out);
   return out;
 }
