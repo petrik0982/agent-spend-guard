@@ -4,6 +4,14 @@ import { promisify } from "node:util";
 import type { AwsKmsApi } from "../../src/signer/index.js";
 
 const run = promisify(execFile);
+export class AwsKmsCliFailure extends Error {
+  constructor(
+    readonly operation: "get-public-key" | "sign",
+    readonly category: "access-denied" | "disabled" | "invalid-state" | "unknown",
+  ) {
+    super(`AWS KMS ${operation} failed (${category}); inspect CloudTrail separately`);
+  }
+}
 export function awsKmsCli(): AwsKmsApi {
   async function request(op: "get-public-key" | "sign", key: string, extra: string[] = []): Promise<Record<string, unknown>> {
     const region = key.split(":")[3]!;
@@ -31,13 +39,35 @@ export function awsKmsCli(): AwsKmsApi {
         {
           timeout: 10_000,
           maxBuffer: 64 * 1024,
-          env: { ...process.env, AWS_MAX_ATTEMPTS: "1", AWS_PAGER: "" },
+          env: {
+            ...process.env,
+            AWS_MAX_ATTEMPTS: "1",
+            AWS_PAGER: "",
+            AWS_CLI_AUTO_PROMPT: "off",
+            // A live drill must not accidentally target an inherited emulator/custom KMS endpoint.
+            AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: "true",
+          },
         },
       );
       return JSON.parse(stdout) as Record<string, unknown>;
-    } catch {
-      // Do not print provider output, auth data, signature bytes, or CLI arguments.
-      throw new Error(`AWS KMS ${op} failed; inspect CloudTrail or CLI credentials separately`);
+    } catch (error) {
+      // Retain only a bounded classification of AWS CLI's service error, never stdout/stderr, args or signature bytes.
+      const stderr =
+        typeof error === "object" && error !== null && "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
+      const operation = op === "sign" ? "Sign" : "GetPublicKey";
+      const code = new RegExp(
+        `An error occurred \\((AccessDeniedException|AccessDenied|DisabledException|KMSInvalidStateException)\\) when calling the ${operation} operation:`,
+      ).exec(stderr)?.[1];
+      throw new AwsKmsCliFailure(
+        op,
+        code?.startsWith("AccessDenied")
+          ? "access-denied"
+          : code === "DisabledException"
+            ? "disabled"
+            : code === "KMSInvalidStateException"
+              ? "invalid-state"
+              : "unknown",
+      );
     }
   }
   return {

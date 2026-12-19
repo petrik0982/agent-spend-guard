@@ -216,3 +216,12 @@ Release candidates and relevant PRs run the full non-incremental campaign; ordin
 can run it manually. Repository branch protection must still be configured by the owner; a workflow by itself
 cannot prevent an administrator's direct push. Store and review each artifact, bump the floor only from actual
 reviewed evidence.
+
+### P7: canonical provider input
+
+An integration regression was reproduced before fixing the typed-data parser: SignerService passes
+canonical bigint fields to the KMS adapter, which previously accepted only string/safe-number uint inputs.
+The same positive contract now covers direct bigint and string input, independent signature recovery, and
+exactly one provider invocation. M-KMS-CANONICAL-INTEGERS deliberately removes nonzero bigint acceptance
+and is killed by both named positive assertions; all 28 targeted mutants passed on the final candidate.
+This does not replace the next full eight-group campaign or the actual AWS qualification.

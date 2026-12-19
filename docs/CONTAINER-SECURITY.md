@@ -93,3 +93,9 @@ passed. No application source code or production npm dependency was changed. Doc
 the coding sandbox: P6 image build, vendor signature and scan are still external acceptance gates. The previous
 failed report is evidence of the need for P6, not proof P6 fixed every CVE. Re-scan the digest on both Mac's actual
 platform and Linux CI before merging; investigate any remaining findings, do not waive them automatically.
+
+## Follow-up P6.1–P7
+
+The owner reported P6 acceptance passed. This is owner-reported evidence, not a fresh scan of the P7 image.
+The release candidate still needs the exact-digest current vulnerability/secret scan, vendor verification and
+container restart smoke on the deployment platform. The P6.2 workflows use pinned current action releases.

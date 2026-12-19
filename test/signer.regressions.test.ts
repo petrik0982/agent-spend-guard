@@ -209,6 +209,8 @@ it("validates and preserves each exact EIP-712 integer, domain and address bound
     expect(() => parseTransferAuthorization({ ...td, domain })).toThrow();
   for (const message of [
     { ...td.message, value: (max + 1n).toString() },
+    { ...td.message, value: max + 1n },
+    { ...td.message, value: -1n },
     { ...td.message, value: -1 },
     { ...td.message, value: 1.5 },
     { ...td.message, value: Number.MAX_SAFE_INTEGER + 1 },

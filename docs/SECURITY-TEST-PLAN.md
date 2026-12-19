@@ -67,3 +67,18 @@ identity, optional atomic wallet cap, provider timeout/outstanding quota, strict
 approval digest, and process-kill during external-provider invocation now have implementation evidence. The
 large-history benchmark found a significant capacity constraint; it is a real release gate, not an open-ended
 test-count goal. External reviews, real provider/testnet and recovery matrix remain required.
+
+## P6.1–P7 release proof
+
+Review the original complete Stryker inventory and the measured non-regression gate
+([MUTATION-LEDGER.md](MUTATION-LEDGER.md)). Aspirational per-module targets above are not reported
+achievements. Each fresh candidate must pass the eight gates and retain raw outcome artifacts;
+timeouts and native worker errors are not ordinary assertion kills.
+
+For the exact external-provider candidate, use the same scenario runner locally and against the
+isolated AWS test key ([AWS-KMS.md](AWS-KMS.md)). Require successful signature recovery, response
+loss after actual Sign, late response after the service deadline, actual IAM denial corroborated by
+CloudTrail, persisted ambiguous liability, audit integrity and no subsequent key call after restart
+for replayed nonces or an exhausted budget. Neither offline fixtures nor synthetic response delay
+prove that the real infrastructure has been qualified. Keep the physical storage outage, external
+checkpoint and actual chain settlement gates separate.

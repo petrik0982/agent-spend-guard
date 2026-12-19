@@ -60,9 +60,15 @@ const sameKeys = (o: Record<string, unknown>, keys: readonly string[]) => {
 };
 
 function uint(v: unknown, field: string): bigint {
-  const s = typeof v === "string" ? v : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? String(v) : undefined;
-  if (s === undefined || !UINT_RE.test(s)) throw new SignerDenied("BAD_TYPED_DATA", `${field} is not an unsigned integer`, 400);
-  const n = BigInt(s);
+  // Direct SDK callers and the canonical signer-to-provider handoff use bigint. HTTP JSON still uses decimal strings.
+  let n: bigint;
+  if (typeof v === "bigint") n = v;
+  else {
+    const s = typeof v === "string" ? v : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? String(v) : undefined;
+    if (s === undefined || !UINT_RE.test(s)) throw new SignerDenied("BAD_TYPED_DATA", `${field} is not an unsigned integer`, 400);
+    n = BigInt(s);
+  }
+  if (n < 0n) throw new SignerDenied("BAD_TYPED_DATA", `${field} is not an unsigned integer`, 400);
   if (n > MAX_UINT256) throw new SignerDenied("BAD_TYPED_DATA", `${field} overflows uint256`, 400);
   return n;
 }

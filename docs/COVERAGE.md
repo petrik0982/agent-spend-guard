@@ -60,3 +60,10 @@ Node 24.24.0, 44 files, 751 tests passed. Statements 95.49%, branches 91.36%, fu
 The existing floors (92%, 85%, 95%, 95%) were not lowered. The changed scope adds security paths; this is not an
 assertion that new behavior is fully covered or that the original coverage percentages were preserved.
 See AUDIT2-STATUS.md for remaining release gates.
+
+## P6.1–P7 follow-up (2026-12-19)
+
+Node 24.24.0 Linux x64, 47 files, 809 tests passed. Statements 96.08%, branches 92.57%,
+functions 96.86%, lines 97.51%. The existing thresholds are unchanged. Separate Node test
+runner: four mutation-report gate tests passed. See MUTATION-LEDGER.md and AUDIT3-STATUS.md
+for the original measured full campaign, replay subset, and pending external checks.

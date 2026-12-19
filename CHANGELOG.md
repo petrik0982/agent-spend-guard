@@ -5,6 +5,13 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 
 ## [Unreleased]
 
+### Mutation and KMS qualification follow-up (P6.1, P6.2, P7)
+
+- Strengthen existing signer, recovery, SQLite, transport and KMS tests against documented original survivors; preserve the independent product contracts.
+- Pin current GitHub Actions releases and enforce fresh per-module mutation score, killed-only, coverage and inventory floors based on actual owner reports.
+- Fix canonical bigint handoff from SignerService to KMS without changing JSON wire syntax or uint256 bounds.
+- Extend isolated real KMS acceptance with response-loss, late-response and actual access-denied scenarios, persistent ledger and keyed audit checks. The actual AWS/CloudTrail and new CI results remain external acceptance gates.
+
 ### Container hardening (P6)
 
 - **Container operator change:** the signer runtime now uses shell-free Node 22 Distroless Debian 13. No global npm/Yarn/Corepack tools or compiler; UID/GID 1000, CLI commands, volume paths and HTTP healthcheck semantics are retained. Debugging through `sh` inside the signer is no longer supported.

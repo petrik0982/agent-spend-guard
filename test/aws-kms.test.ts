@@ -1,9 +1,14 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { qualifyKms, type KmsDrill } from "../examples/live/kms-qualification.js";
+import { awsKmsCli, AwsKmsCliFailure } from "../examples/live/aws-kms-cli.js";
 import { createECDH, createPublicKey } from "node:crypto";
 import { bytesToHex, recoverTypedDataAddress, hashTypedData } from "viem";
 import { generatePrivateKey, privateKeyToAccount, sign } from "viem/accounts";
-import { describe, expect, it } from "vitest";
-import { createAwsKmsAccount, type AwsKmsApi, DefinitelyNotSignedError } from "../src/signer/index.js";
-import { request, typed } from "./specification/fixtures.js";
+import { describe, expect, it, vi } from "vitest";
+import { createAwsKmsAccount, type AwsKmsApi, DefinitelyNotSignedError, SignerService, sha256Hex } from "../src/signer/index.js";
+import { request, typed, assets, payee } from "./specification/fixtures.js";
 import { START } from "./specification/signer-model.js";
 
 const arn = "arn:aws:kms:eu-central-1:123456789012:key/12345678-1234-1234-1234-123456789012";
@@ -18,7 +23,7 @@ function der(r: bigint, s: bigint) {
   const body = Buffer.concat([scalar(r), scalar(s)]);
   return Buffer.concat([Buffer.from([0x30, body.length]), body]);
 }
-function fixture(highS = true) {
+function fixture(highS = true, checkDigest = true) {
   const pk = generatePrivateKey();
   const account = privateKeyToAccount(pk);
   const ec = createECDH("secp256k1");
@@ -43,7 +48,7 @@ function fixture(highS = true) {
     sign: async (args) => {
       calls++;
       expect(args).toMatchObject({ KeyId: arn, MessageType: "DIGEST", SigningAlgorithm: "ECDSA_SHA_256" });
-      expect(bytesToHex(args.Message)).toBe(hashTypedData(data));
+      if (checkDigest) expect(bytesToHex(args.Message)).toBe(hashTypedData(data));
       const sig = await sign({ hash: bytesToHex(args.Message), privateKey: pk });
       // Intentionally return high-S DER to check normalization.
       return { KeyId: arn, SigningAlgorithm: "ECDSA_SHA_256", Signature: der(BigInt(sig.r), highS ? N - BigInt(sig.s) : BigInt(sig.s)) };
@@ -192,4 +197,165 @@ describe("AWS KMS adapter (cryptographic fixture, not a live KMS call)", () => {
       expect(error).not.toBeInstanceOf(DefinitelyNotSignedError);
     },
   );
+});
+
+it.each([true, false])("passes canonical EIP-712 integers through SignerService to KMS (bigint input: %s)", async (bigintInput) => {
+  const { api, data, account, calls } = fixture();
+  const kms = await createAwsKmsAccount(api, arn, account.address);
+  const policy = {
+    assets: [
+      {
+        network: "eip155:84532",
+        asset: assets[0],
+        symbol: "UNIT",
+        decimals: 0,
+        maxPerPayment: "1",
+        dailyBudget: "2",
+        totalBudget: "2",
+        domainName: "Mock token",
+        domainVersion: "1",
+      },
+    ],
+    allowedPayTo: [payee],
+  };
+  const service = new SignerService({
+    account: kms,
+    keyProtection: "external",
+    agents: { a: { tokenSha256: sha256Hex("a"), policy } },
+    walletPolicy: policy,
+    adminTokenSha256: sha256Hex("admin"),
+    now: () => START,
+  });
+  // The direct API accepts SDK-style bigint; the HTTP JSON path supplies decimal strings. Both must reach KMS.
+  const bigintData = {
+    ...data,
+    message: {
+      ...data.message,
+      value: BigInt(String(data.message.value)),
+      validAfter: BigInt(String(data.message.validAfter)),
+      validBefore: BigInt(String(data.message.validBefore)),
+    },
+  };
+  const pending = service.signTypedData("a", bigintInput ? bigintData : data);
+  await expect(pending).resolves.toMatch(/^0x[0-9a-f]{130}$/i);
+  const signature = await pending;
+  expect(await recoverTypedDataAddress({ ...data, signature })).toBe(account.address);
+  expect(calls()).toBe(1);
+});
+
+it.each(["response-loss", "deadline", "denied-sign"] satisfies KmsDrill[])(
+  "exercises the actual operator qualification scenario offline: %s",
+  async (mode) => {
+    const { api, account, calls } = fixture(true, false);
+    let invocations = 0;
+    const client: AwsKmsApi = {
+      ...api,
+      sign: async (args) => {
+        invocations++;
+        if (mode === "denied-sign") throw new AwsKmsCliFailure("sign", "access-denied");
+        return api.sign(args);
+      },
+    };
+    const directory = mkdtempSync(join(tmpdir(), "asg-kms-qualification-test-"));
+    try {
+      const report = await qualifyKms({ client, keyArn: arn, expectedAddress: account.address, directory, mode, providerTimeoutMs: 500 });
+      expect(report).toMatchObject({
+        mode,
+        providerInvocations: mode === "response-loss" ? 2 : 1,
+        providerResponses: mode === "denied-sign" ? 0 : mode === "response-loss" ? 2 : 1,
+        persistedStates: mode === "response-loss" ? ["signed", "ambiguous"] : ["ambiguous"],
+        keyedAuditVerified: true,
+        restartVerified: true,
+        nonceReplayDenied: true,
+        exhaustedBudgetDenied: true,
+        broadcastTransactions: 0,
+      });
+      expect(report.providerInvocations).toBe(invocations);
+      expect(report.providerResponses).toBe(calls());
+      await expect(qualifyKms({ client, keyArn: arn, expectedAddress: account.address, directory, mode })).rejects.toThrow("fresh empty");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it("does not accept a generic transport failure as proof of an IAM-denial drill", async () => {
+  const { api, account } = fixture();
+  const directory = mkdtempSync(join(tmpdir(), "asg-kms-unproven-denial-"));
+  try {
+    await expect(
+      qualifyKms({
+        client: {
+          ...api,
+          sign: async () => {
+            throw new Error("network disconnected");
+          },
+        },
+        keyArn: arn,
+        expectedAddress: account.address,
+        directory,
+        mode: "denied-sign",
+      }),
+    ).rejects.toThrow("actual provider response");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("drives the AWS CLI boundary with the exact digest and bounded transport, and sanitizes service errors", async () => {
+  // Real subprocess and argument/env handling, fake executable in an isolated directory. No AWS/network/credentials.
+  const dir = mkdtempSync(join(tmpdir(), "asg-kms-cli-fixture-"));
+  try {
+    writeFileSync(
+      join(dir, "aws"),
+      `#!/usr/bin/env node
+const assert = require("node:assert/strict");
+const args = process.argv.slice(2);
+const val = (flag) => args[args.indexOf(flag)+1];
+assert.equal(args[0],"kms");
+assert.equal(val("--region"),"eu-central-1");
+assert.equal(val("--key-id"),${JSON.stringify(arn)});
+assert.equal(val("--cli-connect-timeout"),"3");
+assert.equal(val("--cli-read-timeout"),"5");
+assert.equal(process.env.AWS_MAX_ATTEMPTS,"1");
+assert.equal(process.env.AWS_IGNORE_CONFIGURED_ENDPOINT_URLS,"true");
+assert.equal(process.env.AWS_CLI_AUTO_PROMPT,"off");
+if (args[1]==="get-public-key") {
+  console.log(JSON.stringify({ KeyId:val("--key-id"), PublicKey:"AQID" }));
+} else {
+  assert.equal(args[1],"sign");
+  assert.equal(val("--message-type"),"DIGEST");
+  assert.equal(val("--signing-algorithm"),"ECDSA_SHA_256");
+  assert.equal(val("--message"),Buffer.alloc(32,7).toString("base64"));
+  if (process.env.ASG_FIXTURE_FAILURE) {
+    console.error(process.env.ASG_FIXTURE_FAILURE + ": untrusted-provider-detail");
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ KeyId:val("--key-id"), SigningAlgorithm:val("--signing-algorithm"), Signature:"BAUG" }));
+}
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("PATH", dir + delimiter + process.env.PATH);
+    vi.stubEnv("ASG_FIXTURE_FAILURE", "");
+    const api = awsKmsCli();
+    expect(await api.getPublicKey({ KeyId: arn })).toMatchObject({ PublicKey: Buffer.from([1, 2, 3]) });
+    const input = { KeyId: arn, Message: Buffer.alloc(32, 7), MessageType: "DIGEST", SigningAlgorithm: "ECDSA_SHA_256" } as const;
+    expect(await api.sign(input)).toMatchObject({ Signature: Buffer.from([4, 5, 6]) });
+    for (const [message, category] of [
+      ["An error occurred (AccessDeniedException) when calling the Sign operation", "access-denied"],
+      ["An error occurred (DisabledException) when calling the Sign operation", "disabled"],
+      ["An error occurred (KMSInvalidStateException) when calling the Sign operation", "invalid-state"],
+      ["transport failed", "unknown"],
+    ] as const) {
+      vi.stubEnv("ASG_FIXTURE_FAILURE", message);
+      const failure = await api.sign(input).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(AwsKmsCliFailure);
+      expect(failure).toMatchObject({ category, operation: "sign" });
+      expect(String(failure)).not.toContain("untrusted-provider-detail");
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

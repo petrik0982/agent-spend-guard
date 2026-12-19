@@ -13,3 +13,7 @@
 If a future SDK renames or drops a hook, the TypeScript build against that version fails and the integration tests fail; nothing in the guard detects it at run time. Pin the SDK range you have tested.
 
 SQLite schema 4 is one-way. Stop all signers and back up a consistent SQLite snapshot with verified external audit head before upgrade. The strict profile persists a marker and does not allow a legacy-mode downgrade. Unknown signing outcomes remain charged rather than released on expiry.
+
+P7: direct programmatic EIP-712 unsigned integers additionally accept bigint with the same uint256 bounds
+(and preserve canonical decimal-string and safe-number validation). The JSON wire format is unchanged;
+JSON cannot encode bigint. The KMS CLI qualification remains opt-in and uses no new production dependency.

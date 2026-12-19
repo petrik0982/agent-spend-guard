@@ -20,26 +20,60 @@ not prove cancellation, and simply retrying under a new nonce is unsafe.
 
 ## Real AWS acceptance on the owner's machine
 
-Requires AWS CLI v2, authenticated isolated profile, Node and npm ci. Create a new asymmetric test key in the AWS
-console (ECC_SECG_P256K1, SIGN_VERIFY); choose the correct region and copy the immutable key ARN. This can incur AWS
-charges, even though no mainnet funds are used. Do not share AWS credentials or audit keys. Then:
+Requires AWS CLI v2, Node >=22.13 and `npm ci`, plus an authenticated isolated profile. Create a new
+asymmetric test key in the AWS console (ECC_SECG_P256K1, SIGN_VERIFY); copy its immutable key ARN.
+This can incur AWS charges. Do not share credentials or audit keys. To keep the selected profile from being
+shadowed by ambient environment credentials, run the following in a dedicated terminal:
 
 ```sh
+npm ci
+aws --version
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+unset ASG_KMS_TESTNET_ONLY ASG_KMS_DENIED_SIGN ASG_KMS_DRILL KMS_EXPECTED_ADDRESS
 export AWS_PROFILE=your-isolated-test-profile
 export KMS_KEY_ARN='arn:aws:kms:REGION:ACCOUNT:key/KEY-ID'
+aws sts get-caller-identity --profile "$AWS_PROFILE"
 node --import tsx examples/live/kms-smoke.ts
 # Copy the printed public wallet address (not a private key):
 export KMS_EXPECTED_ADDRESS='0x...'
 export ASG_KMS_TESTNET_ONLY=yes
-node --import tsx examples/live/kms-smoke.ts
+ASG_KMS_DRILL=response-loss node --import tsx examples/live/kms-smoke.ts
+ASG_KMS_DRILL=deadline node --import tsx examples/live/kms-smoke.ts
 ```
 
-The first invocation only calls GetPublicKey, unless the confirmation is already set. The second makes two actual
-KMS Sign requests using a random non-token verifying contract on Base Sepolia; one valid response is recovered,
-the other is deliberately discarded after the real provider call. It asserts no subsequent key call for a reused
-nonce or exhausted wallet. It broadcasts nothing. A real denied-access/disable drill must use a separate test
-identity/key and operator approval; the smoke's response-loss fault is synthetic, the KMS call is real.
-Record CloudTrail request outcomes without logging signature bytes. No automatic IAM changes or deletion.
+The first invocation calls only GetPublicKey. Signing mode requires both the explicit test-only confirmation
+and pinned wallet. The response-loss drill issues two actual Sign requests: the first returns a verified signature;
+the second returns from the provider before its response is deliberately discarded. The deadline drill issues
+one actual Sign request and deliberately holds the returned response past the signer's deadline, then verifies
+the late signature. Slow provider responses that do not arrive before the deadline fail qualification instead
+of being reported as a successful drill. Both use randomly chosen synthetic EIP-712 verifying contracts and
+do not broadcast a transaction or target a real token. Both verify durable ambiguous liability, audit integrity,
+halt/restart/resume, nonce replay rejection and no additional provider call when the budget is exhausted.
+The AWS CLI bridge disables configured endpoint overrides, opts out of retries and bounds subprocess time.
+Its failure categories are diagnostics, never proof of absence of a signature.
+
+For IAM failure, prepare a second dedicated profile with GetPublicKey permission for the same isolated key,
+but denied Sign. Confirm the identity first:
+
+```sh
+aws sts get-caller-identity --profile your-test-readonly-profile
+AWS_PROFILE=your-test-readonly-profile ASG_KMS_DRILL=denied-sign node --import tsx examples/live/kms-smoke.ts
+```
+
+The actual Sign request must return an access-denied diagnostic, not a generic transport failure. The ledger
+must still retain an ambiguous obligation and block replay/further signing. The legacy
+`ASG_KMS_DENIED_SIGN=yes` flag remains supported. Do not change production permissions or disable a production key.
+
+Each pass emits a JSON summary with timestamps, public address, hashed key ARN, provider call and response
+counts, persisted states and audit/restart assertions. Verify exact requests and outcomes independently in
+CloudTrail over the reported time windows for the isolated key and caller (including actual AccessDenied).
+No CloudTrail lookup is automated. Record the sanitized JSON and operator evidence, not raw signatures or
+credentials. `ASG_KEEP_KMS_EVIDENCE=yes` retains the private temporary directory for inspection; otherwise
+successful runs remove it. Failed runs retain private evidence. Store or remove it according to your test
+data policy. These simulated response-path faults with real Sign calls do not simulate an AWS region outage.
+No automatic infrastructure changes are made.
+
+AWS CloudTrail reference: https://docs.aws.amazon.com/kms/latest/developerguide/logging-using-cloudtrail.html
 
 ## Real settlement acceptance
 
@@ -62,15 +96,3 @@ this temporary ledger is expressly test-only. Use a persistent ledger and the ac
 The script uses the operator's trusted RPC/facilitator, not independent consensus verification.
 Offline unit tests use local cryptographic fixtures and mock failures, not AWS. Real acceptance remains pending
 until the operator executes these commands and records the results.
-
-For an actual IAM failure, prepare a second authorized test profile that can GetPublicKey for the same test key but
-cannot Sign. Keep the pin and test-only confirmation, then run:
-
-```sh
-AWS_PROFILE=your-test-readonly-profile ASG_KMS_DENIED_SIGN=yes node --import tsx examples/live/kms-smoke.ts
-```
-
-The actual Sign request must fail, and the service must retain the unknown liability and block replay or further
-admission. Verify AccessDenied for the exact request in CloudTrail: the script itself deliberately treats every
-post-invocation failure as ambiguous, so another transport error is not accepted as proof that IAM was configured correctly.
-Never change a production key or permission policy for this drill.

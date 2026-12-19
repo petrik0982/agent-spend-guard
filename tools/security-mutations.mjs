@@ -45,6 +45,14 @@ const mutations = [
     expected: "rebuilds from a v3 ledger",
   },
   {
+    id: "M-KMS-CANONICAL-INTEGERS",
+    file: "src/signer/typed-data.ts",
+    before: 'if (typeof v === "bigint") n = v;',
+    after: 'if (typeof v === "bigint" && v === 0n) n = v;',
+    test: "test/aws-kms.test.ts",
+    expected: "passes canonical EIP-712 integers through SignerService to KMS",
+  },
+  {
     id: "M-KMS-UNKNOWN",
     file: "src/signer/aws-kms.ts",
     before: 'throw new Error("KMS signing outcome unknown");',

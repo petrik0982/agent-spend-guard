@@ -129,7 +129,9 @@ rows. Calibrate limits and latency on the target hardware before deployment. See
 Use [AUDIT3-SCALING.md](AUDIT3-SCALING.md) for the exact benchmark profiles and limitations.
 Before any upgrade to SQLite v4, halt, stop all writers and take a consistent backup. Once migrated, use the
 [offline anchored recovery procedure](RECOVERY.md); do not reuse an old backup with a newer trusted head.
-For a test-only AWS KMS key and actual Base Sepolia acceptance use [AWS-KMS.md](AWS-KMS.md).
+For a test-only AWS KMS key, real-provider response-loss/deadline/IAM-denial drills and actual Base Sepolia
+acceptance use [AWS-KMS.md](AWS-KMS.md). Require independent CloudTrail corroboration of the real provider
+requests; a simulated response fault or local cryptographic fixture alone is not AWS qualification.
 The standalone signer container is scanned by `container-scan.yml` against HIGH/CRITICAL vulnerabilities and every detected secret. P6 uses Node.js 22 distroless Debian 13, retains UID/GID 1000, and has no shell or npm in the final image. Use [CONTAINER-SECURITY.md](CONTAINER-SECURITY.md) for digest verification and the actual container restart smoke test.
 A failed scan or missing report is not a green gate; review and remediate before release.
 The latest acceptance matrix and independent review scope are in [AUDIT3-STATUS.md](AUDIT3-STATUS.md).

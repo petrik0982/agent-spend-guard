@@ -1,7 +1,7 @@
 # Third audit follow-up — acceptance ledger
 
 Baseline: owner-confirmed main dab0664ea74d4ef391bff5fce0ba2415dba4c1b8. Date: 2026-12-19.
-The initial six stages and P6 follow-up are successive integration branches under petrik0982/audit3/; merge in order, not as independent
+The initial six stages and P6/P7 follow-ups are successive integration branches under petrik0982/audit3/; merge in order, not as independent
 cherry-picks. Source, lockfile, existing public imports, defaults and original tests are retained except
 documented intentional schema and safety changes. No new production dependency is introduced.
 
@@ -13,7 +13,11 @@ documented intentional schema and safety changes. No new production dependency i
 | P3 load and validation | 1k–1M history load, dense boundary and audit profiles, independent two-backend specification, multiprocess wallet lifetime conservation, additional targeted mutations. | Real provider latency, sys/fsync and process contention on deployment hardware; no distributed SQLite support. |
 | P4 release gates | Fresh Stryker matrix includes new modules; raw outcome summaries and artifacts; signer image Trivy vulnerability and secrets gate. | Actual GitHub workflow execution on candidate, all reports reviewed; scores and scanner findings unknown until run. |
 | P5 docs and acceptance | Updated runbooks, limits, compatibility, evidence, clean git bundle and owner-run commands. | Independent audit by a separate reviewer and resolution/retest of findings. |
-| P6 container hardening | Owner scan found 45 HIGH/CRITICAL finding records in the prior image; distroless Debian 13 runtime, preserved UID, verified-digest CI build and shell-free smoke/gates. | Actual P6 builds, base-signature verification and scans on owner architecture and CI; do not certify until both pass. |
+| P6 container hardening | Owner scan found 45 HIGH/CRITICAL finding records in the prior image; distroless Debian 13 runtime, preserved UID, verified-digest CI build and shell-free smoke/gates. | Owner reported P6 acceptance passed. Rebuild and rerun all gates for each candidate/platform. |
+
+| P6.1 mutation hardening | All eight owner-supplied full Stryker reports reviewed, targeted independent assertions strengthened; 121/127 selected original survivors killed by direct replay. | Fresh full campaign on final candidate, not extrapolation from sample. |
+| P6.2 CI and mutation floors | Pinned current action releases; per-group non-regression score, killed-only, coverage and inventory gates, tested against original reports and rejection fixtures. | Confirm the new workflows on GitHub, inspect artifacts and review surviving/no-coverage mutants; configure required checks and branch protection. |
+| P7 KMS qualification | Fix direct canonical bigint typed-data handoff; shared production-profile response-loss, deadline and access-denied scenarios, cryptographic local fixtures, CLI subprocess checks. | Actual isolated AWS KMS/CloudTrail evidence, all new CI/Docker/scan gates; actual physical outage and Base Sepolia settlement remain separate. |
 
 ## Evidence
 
@@ -25,10 +29,26 @@ The prior main's CI/CodeQL/secrets/specification were confirmed by the owner. Do
 this candidate. All 27 targeted mutants were killed by their named assertions; these are deliberate named security regressions, not a Stryker score.
 The complete fresh Stryker campaign is configured without incremental reuse. Installation in the local sandbox
 failed because the registry packages are not in the offline npm cache; GitHub or the owner's network is required.
-Docker and Trivy are not installed here. The owner passed the initial local Docker acceptance and provided a Trivy scan for the P5 image (45 HIGH/CRITICAL records); P6 has not yet been built or scanned here or by the owner. See [CONTAINER-SECURITY.md](CONTAINER-SECURITY.md).
+Docker and Trivy are not installed here. The owner passed the initial local Docker acceptance and provided a Trivy scan for the P5 image (45 HIGH/CRITICAL records); The owner subsequently reported passing P6 acceptance; no new Docker or Trivy execution occurred in this sandbox. See [CONTAINER-SECURITY.md](CONTAINER-SECURITY.md).
 The scan uses a checksum-pinned scanner release and freshly retrieved vulnerability DB; P6 rejects HIGH/CRITICAL vulnerabilities and findings from the secret scanner at any severity. A failed scan is not waived.
 No new independent external audit has been performed. The explicit independent reviewer charter is a deliverable,
 not a completed audit.
+
+## P6.1–P7 candidate evidence
+
+On Node 24.24.0 Linux x64, 47 files / 809 tests passed; statements 96.08%, branches 92.57%,
+functions 96.86%, lines 97.51%. Typecheck, build, lint, format and four report-gate fixture tests passed.
+With FC_SEED=20261219 and FC_RUNS=1000, all 21 specification tests passed (12,053 mixed-history steps
+for each backend, and generated asynchronous schedules). The existing mock attack table is unchanged. All 28 targeted security mutants were killed by
+their named assertions, including the new canonical KMS integer handoff regression.
+The programmatic KMS path accepts canonical bigint within uint256 bounds; tests reproduced the prior
+failure before the fix. Offline qualification exercises the same scenario as the operator entrypoint, but
+the provider is a cryptographic local fixture; the CLI boundary test uses a disposable fake executable.
+The only shipped source change in this follow-up is the typed-data integer parser; no new dependencies,
+schema migration, network calls or policy-default changes. See [coverage](COVERAGE.md),
+[mutation ledger](MUTATION-LEDGER.md) and [AWS acceptance](AWS-KMS.md).
+The owner reports P6 acceptance passed, not that this new candidate has passed CI or real AWS.
+The external gates are still outstanding; do not merge on the basis of local results alone.
 
 ## Release decision
 
