@@ -58,9 +58,11 @@ function setup() {
     h.after!({ paymentRequired: { resource: { url: URL_ } }, selectedRequirements: reqs(), paymentPayload: payload(nonce) } as never);
   const response = (nonce: string, settle: unknown) =>
     h.response!({ paymentPayload: payload(nonce), requirements: reqs(), settleResponse: settle } as never);
+  const fail = () =>
+    h.failure!({ paymentRequired: { resource: { url: URL_ } }, selectedRequirements: reqs(), error: new Error("sign failed") } as never);
   const rows = (): SpendRecord[] =>
     store.atomically((tx) => tx.since(0)).sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
-  return { guard, before, signed, response, rows };
+  return { guard, before, signed, response, rows, fail };
 }
 const N1 = "0x" + "11".repeat(32);
 const N2 = "0x" + "22".repeat(32);
@@ -115,5 +117,30 @@ describe("responses are matched by nonce", () => {
     await s.signed("");
     await s.response("", ok("0xtx"));
     expect(s.rows().map((r) => r.state)).toEqual(["settled"]);
+  });
+});
+
+describe("a failure before signing frees the unsigned reservation, never a signed one (found by the property tests)", () => {
+  it("identical payments: A signed and waiting for its receipt, B fails to sign -> A keeps counting, B is released", async () => {
+    const s = setup();
+    await s.before(); // A
+    await s.signed(N1); // A has a signature now, receipt pending
+    await s.before(); // B, same key
+    // B's signing fails: the guard is told through the failure hook
+    const store = (s as unknown as { rows: () => SpendRecord[] }).rows;
+    expect(store().map((r) => r.state)).toEqual(["signed", "reserved"]);
+    await s.fail();
+    expect(
+      store()
+        .map((r) => r.state)
+        .sort(),
+    ).toEqual(["failed", "signed"]);
+    // and A can still be settled by its own receipt
+    await s.response(N1, ok("0xa"));
+    expect(
+      store()
+        .map((r) => r.state)
+        .sort(),
+    ).toEqual(["failed", "settled"]);
   });
 });

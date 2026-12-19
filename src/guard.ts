@@ -519,7 +519,10 @@ export class SpendGuard {
   }
 
   private release(url: string, r: { network: string; asset: string; amount: string; payTo: string }, error: string) {
-    const id = this.take(url, r);
+    // A failure before signing belongs to a reservation that has NO signature yet. Taking the oldest entry for this key would
+    // free a payment that was already signed and is waiting for its receipt (found by the property tests): that signature
+    // may still be spent, so its budget must stay.
+    const id = this.takeUnsigned(url, r);
     if (!id) return;
     this.store.atomically((tx) => tx.update(id, { state: "failed" }));
     this.auditAfterMoney("payment_failed_before_signing", { id, error: error.slice(0, 200) });
@@ -595,6 +598,18 @@ export class SpendGuard {
       if (entry.nonce !== undefined) this.byNonce.delete(entry.nonce);
     }
     if (q && q.length === 0) this.pending.delete(k);
+    return entry?.id;
+  }
+
+  /** Like take(), but only a reservation that has not been signed. */
+  private takeUnsigned(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
+    this.sweepPending(this.now());
+    const k = this.key(url, r);
+    const q = this.pending.get(k);
+    const i = q?.findIndex((e) => !this.signedIds.has(e.id)) ?? -1;
+    if (!q || i < 0) return undefined;
+    const [entry] = q.splice(i, 1);
+    if (q.length === 0) this.pending.delete(k);
     return entry?.id;
   }
 
