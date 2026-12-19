@@ -290,7 +290,18 @@ export function evaluateStateless(policy: ResolvedPolicy, input: PaymentInput): 
   return { action: "allow" };
 }
 
+/** Exact, transaction-scoped aggregates may replace row materialization. The policy still owns every decision. */
+export interface HistoryMetrics {
+  daily(): bigint;
+  globalDailyUsd(): bigint;
+  total(): bigint;
+  lastMinute(): number;
+  duplicate(): boolean;
+  knownPayee(): boolean;
+}
+
 export interface HistoryView {
+  metrics?: HistoryMetrics;
   /** At least the last 24 hours of records. Without `lifetime` these must be ALL records (lifetime rules read them). */
   records: SpendRecord[];
   now: number;
@@ -342,7 +353,8 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
   // --- budgets --------------------------------------------------------------
   const sameAsset = hist.records.filter((r) => r.network === input.network && r.asset.toLowerCase() === rule.asset && recordCounts(r, now));
   const amt = (r: SpendRecord) => BigInt(r.amount);
-  const daily = sameAsset.filter((r) => inRollingDay(r.createdAt, now) || isOutstanding(r)).reduce((s, r) => s + amt(r), 0n);
+  const daily =
+    hist.metrics?.daily() ?? sameAsset.filter((r) => inRollingDay(r.createdAt, now) || isOutstanding(r)).reduce((s, r) => s + amt(r), 0n);
   const dailyBudget = parseAtomic(rule.dailyBudget) as bigint;
   if (daily + amount > dailyBudget) {
     return deny(
@@ -352,12 +364,14 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
   }
   if (policy.globalDailyBudgetUsd !== undefined) {
     // One ceiling over every asset. Records of an asset that is no longer in the policy cannot be priced and are left out.
-    const spentUsd = hist.records
-      .filter((r) => (inRollingDay(r.createdAt, now) || isOutstanding(r)) && recordCounts(r, now))
-      .reduce((s, r) => {
-        const rr = findAssetRule(policy, r.network, r.asset);
-        return rr ? s + toUsdMicro(amt(r), rr.decimals) : s;
-      }, 0n);
+    const spentUsd =
+      hist.metrics?.globalDailyUsd() ??
+      hist.records
+        .filter((r) => (inRollingDay(r.createdAt, now) || isOutstanding(r)) && recordCounts(r, now))
+        .reduce((s, r) => {
+          const rr = findAssetRule(policy, r.network, r.asset);
+          return rr ? s + toUsdMicro(amt(r), rr.decimals) : s;
+        }, 0n);
     const budgetUsd = parseAtomic(policy.globalDailyBudgetUsd) as bigint;
     if (spentUsd + toUsdMicro(amount, rule.decimals) > budgetUsd) {
       return deny(
@@ -368,32 +382,36 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
   }
   if (rule.totalBudget !== undefined) {
     // With running totals: everything settled so far plus what is still in flight (not yet settled, so not in the totals).
-    const total = hist.lifetime
-      ? hist.lifetime.settledTotal(input.network, rule.asset) +
-        sameAsset.filter((r) => r.state !== "settled").reduce((s, r) => s + amt(r), 0n)
-      : sameAsset.reduce((s, r) => s + amt(r), 0n);
+    const total =
+      hist.metrics?.total() ??
+      (hist.lifetime
+        ? hist.lifetime.settledTotal(input.network, rule.asset) +
+          sameAsset.filter((r) => r.state !== "settled").reduce((s, r) => s + amt(r), 0n)
+        : sameAsset.reduce((s, r) => s + amt(r), 0n));
     if (total + amount > (parseAtomic(rule.totalBudget) as bigint)) {
       return deny("OVER_TOTAL_BUDGET", `would exceed total budget of ${formatAtomic(rule.totalBudget, rule.decimals)} ${rule.symbol}`);
     }
   }
 
   // --- velocity and duplicates ----------------------------------------------
-  const lastMinute = hist.records.filter((r) => r.state !== "failed" && r.createdAt > now - 60_000).length;
+  const lastMinute = hist.metrics?.lastMinute() ?? hist.records.filter((r) => r.state !== "failed" && r.createdAt > now - 60_000).length;
   if (lastMinute >= policy.maxPaymentsPerMinute) {
     return deny("RATE_LIMIT", `more than ${policy.maxPaymentsPerMinute} payments in the last minute`);
   }
   if (policy.duplicateWindowSeconds > 0) {
     const w = policy.duplicateWindowSeconds * 1000;
-    const dup = hist.records.some(
-      (r) =>
-        r.state !== "failed" &&
-        r.createdAt > now - w &&
-        r.url === (input.requestUrl ? (parseHttpUrl(input.requestUrl)?.href ?? input.url) : input.url) &&
-        r.payTo.toLowerCase() === input.payTo.toLowerCase() &&
-        r.amount === input.amount &&
-        r.asset.toLowerCase() === rule.asset &&
-        r.network === input.network,
-    );
+    const dup =
+      hist.metrics?.duplicate() ??
+      hist.records.some(
+        (r) =>
+          r.state !== "failed" &&
+          r.createdAt > now - w &&
+          r.url === (input.requestUrl ? (parseHttpUrl(input.requestUrl)?.href ?? input.url) : input.url) &&
+          r.payTo.toLowerCase() === input.payTo.toLowerCase() &&
+          r.amount === input.amount &&
+          r.asset.toLowerCase() === rule.asset &&
+          r.network === input.network,
+      );
     if (dup) return deny("DUPLICATE", `identical payment was made within ${policy.duplicateWindowSeconds}s; looks like a loop`);
   }
 
@@ -405,9 +423,11 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
     };
   }
   if (policy.approveNewPayees) {
-    const known = hist.lifetime
-      ? hist.lifetime.isKnownPayee(input.payTo)
-      : hist.records.some((r) => r.state === "settled" && r.payTo.toLowerCase() === input.payTo.toLowerCase());
+    const known =
+      hist.metrics?.knownPayee() ??
+      (hist.lifetime
+        ? hist.lifetime.isKnownPayee(input.payTo)
+        : hist.records.some((r) => r.state === "settled" && r.payTo.toLowerCase() === input.payTo.toLowerCase()));
     if (!known) return { action: "approve", reason: "first payment to this recipient" };
   }
   return { action: "allow" };

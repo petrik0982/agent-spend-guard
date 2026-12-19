@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir, cpus, platform, arch } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { DatabaseSync } from "node:sqlite";
 import { MemoryStore } from "../dist/index.js";
 import { SqliteStore } from "../dist/store-sqlite.js";
 import { SignerService, sha256Hex } from "../dist/signer/index.js";
@@ -126,7 +127,16 @@ for (const kind of storeKinds) {
     const cpu = process.cpuUsage(cpuStart);
     timings.sort((a, b) => a - b);
     const p = (n) => round(timings[Math.max(0, Math.ceil(timings.length * n) - 1)]);
-    const count = store.atomically((tx) => tx.since(0).length);
+    // A census must not allocate the entire database when measuring the optimized implementation.
+    let count;
+    if (kind === "sqlite") {
+      const reader = new DatabaseSync(path, { readOnly: true });
+      try {
+        count = Number(reader.prepare("SELECT count(*) AS n FROM spends").get().n);
+      } finally {
+        reader.close();
+      }
+    } else count = store.atomically((tx) => tx.since(0).length);
     if (count !== rows + runs) throw new Error("benchmark ledger conservation failed");
     const diskBytes = readdirSync(dir).reduce((s, name) => s + statSync(join(dir, name)).size, 0);
     const snapshotStart = performance.now();

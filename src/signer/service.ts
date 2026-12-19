@@ -6,7 +6,7 @@ import { AuditLog, type AuditOptions } from "../audit.js";
 import { performance } from "node:perf_hooks";
 import { formatAtomic } from "../money.js";
 import { assertKnownKeys, decisionHistoryStart, evaluate, resolvePolicy, isOutstanding, type ResolvedPolicy } from "../policy.js";
-import { currentDailyRecords, decisionRecords, MemoryStore, type SpendStore } from "../store.js";
+import { currentDailyRecords, decisionRecords, MemoryStore, type SpendStore, type StoreReadTx } from "../store.js";
 import type { AssetRule, GuardPolicy, PaymentInput } from "../types.js";
 import { parseTransferAuthorization, SignerDenied } from "./typed-data.js";
 
@@ -352,32 +352,48 @@ export class SignerService {
 
   stats(agentId?: string) {
     const now = this.now();
-    const recs = currentDailyRecords(this.store, now);
     const ids = agentId ? [agentId] : Object.keys(this.opts.agents);
-    const assetStats = (a: AssetRule, id?: string) => {
-      const mine = recs.filter((r) => (id === undefined || r.host === id) && r.network === a.network && r.asset.toLowerCase() === a.asset);
-      const signed = mine.filter((r) => r.state === "signed").reduce((s, r) => s + BigInt(r.amount), 0n);
-      const outstanding = mine.filter(isOutstanding).reduce((s, r) => s + BigInt(r.amount), 0n);
-      const used = signed + outstanding;
-      const budget = BigInt(a.dailyBudget);
+    let recs: ReturnType<typeof currentDailyRecords> | undefined;
+    const build = (tx?: StoreReadTx) => {
+      const assetStats = (a: AssetRule, id?: string) => {
+        let signed: bigint, outstanding: bigint;
+        if (tx?.signerExposure) ({ signed, outstanding } = tx.signerExposure(a.network, a.asset, now, id));
+        else {
+          recs ??= currentDailyRecords(this.store, now);
+          const mine = recs.filter(
+            (r) => (id === undefined || r.host === id) && r.network === a.network && r.asset.toLowerCase() === a.asset,
+          );
+          signed = mine.filter((r) => r.state === "signed").reduce((s, r) => s + BigInt(r.amount), 0n);
+          outstanding = mine.filter(isOutstanding).reduce((s, r) => s + BigInt(r.amount), 0n);
+        }
+        const used = signed + outstanding;
+        const budget = BigInt(a.dailyBudget);
+        return {
+          symbol: a.symbol,
+          network: a.network,
+          asset: a.asset,
+          // Historical field includes unresolved exposure; separate counters clarify that it is not chain settlement.
+          signed24h: formatAtomic(used, a.decimals),
+          signedAdmission24h: formatAtomic(signed, a.decimals),
+          outstanding: formatAtomic(outstanding, a.decimals),
+          dailyBudget: formatAtomic(budget, a.decimals),
+          remaining24h: formatAtomic(budget > used ? budget - used : 0n, a.decimals),
+        };
+      };
       return {
-        symbol: a.symbol,
-        network: a.network,
-        asset: a.asset,
-        // Historical field includes unresolved exposure; separate counters clarify that it is not chain settlement.
-        signed24h: formatAtomic(used, a.decimals),
-        signedAdmission24h: formatAtomic(signed, a.decimals),
-        outstanding: formatAtomic(outstanding, a.decimals),
-        dailyBudget: formatAtomic(budget, a.decimals),
-        remaining24h: formatAtomic(budget > used ? budget - used : 0n, a.decimals),
+        address: this.address,
+        halted: this.haltedReason(),
+        ...(this.walletPolicy ? { wallet: { assets: this.walletPolicy.assets.map((a) => assetStats(a)) } } : {}),
+        agents: ids.map((id) => ({ agent: id, assets: (this.policies.get(id)?.assets ?? []).map((a) => assetStats(a, id)) })),
       };
     };
-    return {
-      address: this.address,
-      halted: this.haltedReason(),
-      ...(this.walletPolicy ? { wallet: { assets: this.walletPolicy.assets.map((a) => assetStats(a)) } } : {}),
-      agents: ids.map((id) => ({ agent: id, assets: (this.policies.get(id)?.assets ?? []).map((a) => assetStats(a, id)) })),
-    };
+    // Use a single consistent read snapshot for all agents; custom adapters retain their original path.
+    if (this.store.snapshot) return this.store.snapshot((tx) => (tx.signerExposure ? build(tx) : buildFromRecords(tx)));
+    return build();
+    function buildFromRecords(tx: StoreReadTx) {
+      recs = decisionRecords(tx, now - 86_400_000).filter((r) => r.createdAt > now - 86_400_000 || isOutstanding(r));
+      return build();
+    }
   }
 
   /** Validate and sign one x402 "exact" authorization for `agentId`. Throws SignerDenied. */
@@ -432,7 +448,6 @@ export class SignerService {
       maxTimeoutSeconds: validitySeconds,
     };
 
-    const needsAll = pol.assets.some((a) => a.totalBudget !== undefined) || pol.approveNewPayees;
     let epoch = "";
     const outcome = this.store.atomically((tx) => {
       if (!this.profileMatches() || this.store.getFlag("walletPolicyFingerprint") !== this.walletFingerprint)
@@ -460,26 +475,20 @@ export class SignerService {
       )
         return { code: "OUTSTANDING_LIMIT", message: "too many unresolved signing operations" } as const;
       if (tx.get(p.nonce)) return { code: "NONCE_REUSED", message: "this nonce was already signed" } as const;
-      const mine = decisionRecords(tx, needsAll ? 0 : decisionHistoryStart(nowMs, pol.duplicateWindowSeconds))
-        .filter((r) => r.host === agentId)
-        // A signature may be settled any time before validBefore and we cannot see the chain: count it for the whole window.
-        // The signer sees no resource URL. Group equivalent requests by agent/asset/payee/amount,
-        // not by the synthetic recorded agent URL; this also handles older ledger rows.
-        .map((r) => ({ ...r, url: input.url, ...(r.state === "signed" ? { expiresAt: Number.MAX_SAFE_INTEGER } : {}) }));
-      const d = evaluate(pol, input, { records: mine, now: nowMs });
+      const history = (policy: ResolvedPolicy, agent?: string) => {
+        if (tx.signerMetrics) return { records: [], now: nowMs, metrics: tx.signerMetrics(policy, input, nowMs, agent) };
+        const all = policy.assets.some((a) => a.totalBudget !== undefined) || policy.approveNewPayees;
+        const records = decisionRecords(tx, all ? 0 : decisionHistoryStart(nowMs, policy.duplicateWindowSeconds))
+          .filter((r) => agent === undefined || r.host === agent)
+          .map((r) => ({ ...r, url: input.url, ...(r.state === "signed" ? { expiresAt: Number.MAX_SAFE_INTEGER } : {}) }));
+        return { records, now: nowMs };
+      };
+      const d = evaluate(pol, input, history(pol, agentId));
       if (d.action === "deny") return { code: d.code, message: d.message } as const;
       if (d.action === "approve")
         return { code: "APPROVAL_REQUIRED", message: `${d.reason}; the signer has no approver, so the request is refused` } as const;
       if (this.walletPolicy) {
-        const walletNeedsAll = this.walletPolicy.assets.some((a) => a.totalBudget !== undefined);
-        const all = decisionRecords(tx, walletNeedsAll ? 0 : decisionHistoryStart(nowMs, this.walletPolicy.duplicateWindowSeconds)).map(
-          (r) => ({
-            ...r,
-            url: input.url,
-            ...(r.state === "signed" ? { expiresAt: Number.MAX_SAFE_INTEGER } : {}),
-          }),
-        );
-        const cap = evaluate(this.walletPolicy, input, { records: all, now: nowMs });
+        const cap = evaluate(this.walletPolicy, input, history(this.walletPolicy));
         if (cap.action !== "allow")
           return { code: "OVER_WALLET_BUDGET", message: cap.action === "deny" ? cap.message : cap.reason } as const;
       }

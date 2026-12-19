@@ -85,7 +85,7 @@ describe("schema version", () => {
   it("a new file is stamped with the current version", () => {
     const p = join(tmp(), "a.db");
     new SqliteStore(p).close();
-    expect(version(p)).toBe(3);
+    expect(version(p)).toBe(4);
   });
 
   it("a file from before versions existed keeps its rows and its flags, and is stamped", () => {
@@ -101,7 +101,7 @@ describe("schema version", () => {
     ).toEqual(["old0", "old1", "old2"]);
     expect(s.getFlag("halted")).toBe("old reason");
     s.close();
-    expect(version(p)).toBe(3);
+    expect(version(p)).toBe(4);
   });
 
   it("opening twice changes nothing", () => {
@@ -112,7 +112,7 @@ describe("schema version", () => {
     const t = new SqliteStore(p);
     expect(t.atomically((tx) => tx.get("r1"))?.amount).toBe("1000");
     t.close();
-    expect(version(p)).toBe(3);
+    expect(version(p)).toBe(4);
   });
 
   it("refuses a file from a newer version and leaves it untouched", () => {
@@ -147,7 +147,7 @@ describe("schema version", () => {
         }),
     );
     expect(await Promise.all(runs)).toEqual(Array(8).fill("ok"));
-    expect(version(p)).toBe(3);
+    expect(version(p)).toBe(4);
     const s = new SqliteStore(p);
     expect(s.atomically((tx) => tx.since(0))).toHaveLength(5);
     s.close();

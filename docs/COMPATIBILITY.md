@@ -12,4 +12,4 @@
 
 If a future SDK renames or drops a hook, the TypeScript build against that version fails and the integration tests fail; nothing in the guard detects it at run time. Pin the SDK range you have tested.
 
-SQLite schema 3 is one-way. Stop all signers and back up a consistent SQLite snapshot with verified external audit head before upgrade. The strict profile persists a marker and does not allow a legacy-mode downgrade. Unknown signing outcomes remain charged rather than released on expiry.
+SQLite schema 4 is one-way. Stop all signers and back up a consistent SQLite snapshot with verified external audit head before upgrade. The strict profile persists a marker and does not allow a legacy-mode downgrade. Unknown signing outcomes remain charged rather than released on expiry.

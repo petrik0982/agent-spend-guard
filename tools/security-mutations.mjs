@@ -13,6 +13,22 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mutations = [
   {
+    id: "M-PROJECTION-LIFETIME",
+    file: "src/signer-ledger.ts",
+    before: "lifetime: forever.signed + forever.settled + outstanding + expiringTotal",
+    after: "lifetime: forever.signed + forever.settled + expiringTotal",
+    test: "test/signer-projection.test.ts",
+    expected: "matches an independent source ledger",
+  },
+  {
+    id: "M-PROJECTION-BOUNDARY",
+    file: "src/signer-ledger.ts",
+    before: "created_at>? AND created_at<?",
+    after: "created_at>=? AND created_at<?",
+    test: "test/signer-projection.test.ts",
+    expected: "matches an independent source ledger",
+  },
+  {
     id: "M-PRODUCTION-MTLS",
     file: "src/signer/server.ts",
     before: 'if (svc.production && !opts.tls?.clientCa) throw new Error("production signer requires mutual TLS");',

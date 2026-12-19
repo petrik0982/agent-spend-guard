@@ -1,7 +1,17 @@
-import type { SpendRecord } from "./types.js";
-import { DAY_MS, inRollingDay, isOutstanding } from "./policy.js";
+import type { PaymentInput, SpendRecord } from "./types.js";
+import { DAY_MS, inRollingDay, isOutstanding, type HistoryMetrics, type ResolvedPolicy } from "./policy.js";
+
+export interface SignerExposure {
+  signed: bigint;
+  outstanding: bigint;
+  daily: bigint;
+  lifetime: bigint;
+}
 
 export interface StoreTx {
+  /** Optional indexed signer-only read model; all methods must use the enclosing transaction snapshot. */
+  signerMetrics?(policy: ResolvedPolicy, input: PaymentInput, now: number, agent?: string): HistoryMetrics;
+  signerExposure?(network: string, asset: string, now: number, agent?: string): SignerExposure;
   insert(r: SpendRecord): void;
   update(
     id: string,
@@ -26,7 +36,7 @@ export interface StoreTx {
   isKnownPayee(payTo: string): boolean;
 }
 
-export type StoreReadTx = Pick<StoreTx, "get" | "since" | "outstanding" | "settledTotal" | "isKnownPayee">;
+export type StoreReadTx = Pick<StoreTx, "get" | "since" | "outstanding" | "settledTotal" | "isKnownPayee" | "signerExposure">;
 
 export interface SpendStore {
   /** An adapter may declare durable crash-safe transactions. Memory stores must not. */
@@ -59,7 +69,19 @@ export function runStoreTransaction<T>(fn: (tx: StoreTx) => T, tx: StoreTx): T {
       key,
       (...args: unknown[]) => {
         if (!active) throw new Error("store transaction is closed");
-        return (method as (...args: unknown[]) => unknown)(...args);
+        const result = (method as (...args: unknown[]) => unknown)(...args);
+        if (key === "signerMetrics") {
+          return Object.fromEntries(
+            Object.entries(result as HistoryMetrics).map(([name, read]) => [
+              name,
+              () => {
+                if (!active) throw new Error("store transaction is closed");
+                return (read as () => unknown)();
+              },
+            ]),
+          );
+        }
+        return result;
       },
     ]),
   ) as unknown as StoreTx;

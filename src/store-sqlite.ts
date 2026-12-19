@@ -1,4 +1,5 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { SignerLedger } from "./signer-ledger.js";
 import { DAY_MS } from "./policy.js";
 import { mayUpdate, runStoreTransaction, type SpendStore, type StoreReadTx, type StoreTx } from "./store.js";
 import type { SpendRecord } from "./types.js";
@@ -15,8 +16,11 @@ import type { SpendRecord } from "./types.js";
  * `migrate()`; never edit an old step, files in the field have already passed through it.
  *   0  no version recorded: an empty file, or one made before versions existed (same layout as 1)
  *   1  tables `spends` and `flags`
+ *   2  settled totals and chain facts
+ *   3  conservative ambiguous reservations
+ *   4  indexed exact signer projection
  */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const MIN_PRUNE_AGE_MS = 2 * DAY_MS;
 
@@ -24,6 +28,7 @@ const MIN_PRUNE_AGE_MS = 2 * DAY_MS;
 export class SqliteStore implements SpendStore {
   readonly durable: boolean;
   private db: DatabaseSync;
+  private signerLedger!: SignerLedger;
   private q!: {
     insert: StatementSync;
     update: StatementSync;
@@ -50,6 +55,7 @@ export class SqliteStore implements SpendStore {
       try {
         this.initialise();
         this.prepare();
+        this.signerLedger = new SignerLedger(this.db);
         return;
       } catch (e) {
         const busy = /database is locked|SQLITE_BUSY|busy/i.test(String((e as Error).message));
@@ -133,6 +139,7 @@ export class SqliteStore implements SpendStore {
         // Preserve possible exposure on upgrade; older binaries do not understand the new states.
         this.db.exec("UPDATE spends SET state='ambiguous' WHERE state='reserved'");
       }
+      if (v < 4) SignerLedger.migrate(this.db);
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       this.db.exec("COMMIT");
     } catch (e) {
@@ -184,6 +191,10 @@ export class SqliteStore implements SpendStore {
         this.db.exec("COMMIT");
         return 0;
       }
+      for (const row of this.db
+        .prepare("SELECT * FROM spends WHERE created_at < ? AND expires_at < ? AND state='settled'")
+        .iterate(cutoff, cutoff))
+        this.signerLedger.change(this.row(row), -1n);
       const r = this.db
         .prepare("DELETE FROM spends WHERE created_at < ? AND expires_at < ? AND state NOT IN ('signed','disputed','signing','ambiguous')")
         .run(cutoff, cutoff);
@@ -222,6 +233,7 @@ export class SqliteStore implements SpendStore {
     return this.transaction(
       (tx) =>
         fn({
+          signerExposure: (network, asset, now, agent) => tx.signerExposure!(network, asset, now, agent),
           get: (id) => tx.get(id),
           since: (ms) => tx.since(ms),
           outstanding: () => tx.outstanding!(),
@@ -241,6 +253,8 @@ export class SqliteStore implements SpendStore {
       this.q.payeeAdd.run(r.payTo.toLowerCase());
     };
     const tx: StoreTx = {
+      signerMetrics: (policy, input, now, agent) => this.signerLedger.metrics(policy, input, now, agent),
+      signerExposure: (network, asset, now, agent) => this.signerLedger.exposure(network, asset, now, agent),
       insert: (r) => {
         this.q.insert.run(
           r.id,
@@ -259,6 +273,7 @@ export class SqliteStore implements SpendStore {
           r.payer ?? null,
           r.validUntil ?? null,
         );
+        this.signerLedger.change(r, 1n);
         if (r.state === "settled") settle(r);
       },
       update: (id, p) => {
@@ -266,6 +281,8 @@ export class SqliteStore implements SpendStore {
         if (!cur || !mayUpdate(cur, p)) return;
         const n = { ...cur, ...p };
         this.q.update.run(n.state, n.txHash ?? null, n.amount, n.expiresAt, n.nonce ?? null, n.payer ?? null, n.validUntil ?? null, id);
+        this.signerLedger.change(cur, -1n);
+        this.signerLedger.change(n, 1n);
         if (cur.state !== "settled" && n.state === "settled") settle(n);
       },
       presumeSpent: (cutoffMs) => {
@@ -282,6 +299,8 @@ export class SqliteStore implements SpendStore {
             rec.validUntil ?? null,
             rec.id,
           );
+          this.signerLedger.change(rec, -1n);
+          this.signerLedger.change({ ...rec, state: "settled" }, 1n);
           settle({ ...rec, state: "settled" });
         }
         return stale.length;
