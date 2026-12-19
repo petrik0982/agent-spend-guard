@@ -18,7 +18,7 @@ either unhandled or handled without proof, and `docs/LIMITS.md` says which.
 resource server  ->  facilitator   (outside our control; may lie, loop, overcharge, impersonate)
        |
    agent process  (LLM-driven, steerable by prompt injection; runs SpendGuard)
-       |  bearer token, plain HTTP in this version
+       |  bearer token, optional TLS/mTLS
    signer process (holds the key; its own limits per agent)
        |
    operator (halt/resume, tokens, files)
@@ -51,14 +51,14 @@ Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to
 | 19 | The resource server (which also holds the signed authorization) lies in the payment receipt: amount 0, a smaller amount, `success:false` | the receipt is evidence, not input: settled records carry the full reserved amount, `success:false` becomes `disputed` and keeps counting for 24 h | `untrusted-receipt.test.ts` (20 x 1 USDC against a budget of 5: 5 signed), T2, T3, attack A11 | an honestly failed payment holds its budget for 24 h; whether the chain really settled is not read (see the chain verifier, when configured) |
 | 31 | Validity of 0, negative or fractional makes a reservation that is born expired | refused as `TIMEOUT_INVALID` (below 10 s or not a whole number) | `policy.boundaries.test.ts` (W3 block), `policy.test.ts` | |
 | 32 | Two identical payments in flight, responses arrive out of order or are replayed | matched by authorization nonce; no cross-payment fallback for unknown nonces | `nonce-matching.test.ts` (red before correction) | schemes without a nonce use arrival order |
-| 33 | The RPC node is down, lagging or lying when the guard asks whether a signature was spent | "unknown" releases nothing; "unused" is believed only after `validBefore` + grace; "used" only adds to the books | `chain-reconcile` tests | a lying RPC can still make a payment count as spent (fail closed) |
+| 33 | The RPC node is down, lagging or lying when the guard asks whether a signature was spent | "unknown" releases nothing; "unused" is believed only after `validBefore` + grace; "used" only adds to the books | `chain-reconcile` tests | a lying RPC can falsely report unused after the grace window and release a real spend; RPC/finality trust is required |
 | 34 | A signature is never resolved and leaves the 24 h window | presumed spent: moved to the lifetime totals | `chain-reconcile` tests | lifetime budget may be over-counted |
 | 35 | The process is killed (or the machine loses power) in the middle of an audit write | one `write` per line, then `fsync`; a torn last line stops the writer (fail closed) and `AuditLog.repairTail` moves only that tail aside | `audit-durability` tests (SIGKILL at random moments, acknowledged entries all present) | power loss itself is not tested here; fsync depends on the disk and file system honouring it |
 | 36 | The audit file grows without limit, or a rotated file is removed or swapped | `maxBytes` rotation keeps ONE hash chain across files; `AuditLog.verifyRotated` checks all files as one chain, plus a saved `head` | `audit-durability` tests | someone who can rewrite every file and has no HMAC key can still rebuild the chain; use `auditKey` and ship entries off-box |
 | 37 | A hostile server puts instructions or terminal escapes into the 402 (scheme, asset, host, URL) hoping the refusal reaches the LLM or a human prompt | everything server-controlled passes `forDisplay` first: one line, no control or bidi characters, bounded length; the guard's own wording stays fixed | `sanitize` tests (every dangerous code point, fuzz, guard and approver paths) | a plain sentence from a server stays a sentence: the agent's own prompt must still treat tool errors as data |
 | 38 | Unknown unknowns: histories nobody wrote a test for (lying receipts mixed with clock jumps, restarts, pruning, parallel guards) | an oracle that does not look inside the guard recomputes the 24 h and lifetime sums from what was allowed | `properties.test.ts` (I1–I6); `fuzz.test.ts` | random testing finds, it does not prove |
 | 20 | Payment succeeds but no receipt arrives | counted for 24 h from the signature | T5; "no-receipt" test | the budget may be under-used for a while |
-| 21 | Audit log edited afterwards | SHA-256 chain; optional HMAC key; remembered `head` for truncation | `audit.test.ts`; swap and duplicate pins; `audit-keyed.test.ts` (forgery accepted by the plain chain, rejected by the keyed one; 300 seeded byte flips; 6 mutants killed) | without a key a whole-file rewrite goes unnoticed; the key does not help against root on the signer host; no rotation |
+| 21 | Audit log edited afterwards | SHA-256 chain; optional HMAC key; remembered `head` for truncation | `audit.test.ts`; swap and duplicate pins; `audit-keyed.test.ts` (forgery accepted by the plain chain, rejected by the keyed one; 300 seeded byte flips; 6 mutants killed) | without a key a whole-file rewrite goes unnoticed; the key does not help against root on the signer host; file rotation is supported, key rotation requires a new chain |
 | 22 | Two writers corrupt the log | re-sync before append | `audit.test.ts` | the window between size check and write is a race. **OPEN** |
 | 23 | Audit file cannot be written (disk full, permissions) | write-ahead: no signature without a log entry; after a signature, keep the result and halt | `audit-failure.test.ts` (7 mutants of the behaviour all killed) | halted until `resume()`; a real full disk was not simulated |
 | 24 | Redirect after payment forwards the payment header to another origin | the paid retry is redirected by hand, only within origins the guard judged; else `redirect_blocked` | `redirect.test.ts` (red before the fix, confirmed by reverting) | only through `guard.fetch()`; content of a cross-origin redirect is not delivered |
@@ -73,3 +73,5 @@ Test names refer to files under `test/` and scenarios in `attacks/run.ts` (A1 to
 
 Smart-contract risk of the token, facilitator or chain failures, key generation quality, supply-chain attacks on
 dependencies (dependabot and `npm audit` reduce this, they do not remove it), and legal or tax questions.
+
+See [financial invariants](INVARIANTS.md) and [security test plan](SECURITY-TEST-PLAN.md) for open combinations, recovery, time and operational gates.

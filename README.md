@@ -91,7 +91,7 @@ Example transactions (testnet): [0xe07b0779...](https://sepolia.basescan.org/tx/
 
 ## Attack results
 
-13 scenarios (greedy offers, loops, price surges, prompt-injected payees, 24h authorizations, spoofed hosts, unlisted tokens, budget drain, parallel burst, kill switch, a lying payment receipt) played against a hostile mock server with and without the guard. Combined, attacks A1 to A11: bare client **$108.05**, with Spend Guard **$6.01**. One row (L1) shows what it cannot stop. Full table in [docs/ATTACKS.md](docs/ATTACKS.md); reproduce with `npm run attacks`.
+12 scenarios (greedy offers, loops, price surges, prompt-injected payees, 24h authorizations, spoofed hosts, unlisted tokens, budget drain, parallel burst, kill switch, a lying payment receipt) played against a hostile mock server with and without the guard. Combined, attacks A1 to A11: bare client **$108.05**, with Spend Guard **$6.01**. One row (L1) shows what it cannot stop. Full table in [docs/ATTACKS.md](docs/ATTACKS.md); reproduce with `npm run attacks`.
 
 ### Checking the chain (optional)
 
@@ -153,11 +153,11 @@ What the signer refuses, even for a caller holding a valid agent token:
 
 Design choices worth knowing:
 
-- Budgets are per agent token and live in the signer's own SQLite file, so a compromised agent cannot reset them.
+- Budgets are per agent identity (rotation does not create a new budget) and live in the signer's own SQLite file, so a compromised agent cannot reset them.
 - **Every signature counts as spent for 24 hours.** The signer cannot see the chain, and an agent that claims "that payment failed" could be lying. Unused signatures therefore cost budget until the window rolls over.
 - Host and URL rules cannot be enforced by the signer (it never sees URLs); the config loader rejects them. Keep those in the agent-side `SpendGuard`. The two layers are complementary.
 - Tokens are stored only as SHA-256 hashes, compared in constant time; repeated bad tokens lock a client out; bodies are capped at 16 KiB; errors never include stack traces.
-- Bind the signer to localhost or a private network. It is not designed to face the internet.
+- Bind the signer to localhost or a private network. It is not designed to face the internet. `/healthz` reports liveness; `/readyz` reports whether the stop state is readable and not halted. Readiness is not proof that signing or the audit sink is working.
 
 Run it with Docker (testnet):
 
@@ -216,6 +216,7 @@ The resolved policy is frozen: nothing the agent does at runtime can loosen it.
 ```bash
 docker compose run --rm demo          # the side-by-side demo above
 docker compose run --rm test          # typecheck + all tests
+docker compose run --rm --build acceptance # offline coverage, mock attacks and targeted mutations
 docker compose up mock-server         # hostile mock x402 API on http://localhost:4020
 docker build --target test .          # CI-style: build fails if any test fails
 docker compose run --rm live          # real Base Sepolia check (needs .env with a funded TESTNET key)
@@ -227,10 +228,10 @@ Without Docker: Node 22.13+, `npm ci && npm test && npm run demo`.
 
 ## Honest limits (v0.1)
 
-The full lists: [docs/LIMITS.md](docs/LIMITS.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ERRORS.md](docs/ERRORS.md). Reporting a vulnerability: [SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+The full lists: [docs/LIMITS.md](docs/LIMITS.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ERRORS.md](docs/ERRORS.md). Reporting a vulnerability: [SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Operator acceptance: [docs/OPERATIONS.md](docs/OPERATIONS.md); [financial invariants](docs/INVARIANTS.md) and [security test plan](docs/SECURITY-TEST-PLAN.md).
 
 - **The guard alone runs in the agent's process.** It protects against bugs, loops, prompt injection and hostile servers, but not against an attacker who controls that process: they can read the key. Use the signer service above so the key is never in the agent. The signer itself must still be protected (private network, its own host or container, file permissions on `.signer.env`); someone who takes over the signer host has the key.
-- **Not audited.** Treat as pre-1.0 security software. Review the code (about 800 lines in the core, about 1,350 with the signer service) before relying on it. Issues and reviews welcome.
+- **Not audited.** Treat as pre-1.0 security software. Review the code and its documented trust boundaries before relying on it. Issues and reviews welcome.
 - **x402 v2, "exact" scheme.** Tested against a mock server speaking the real wire format, and live on Base Sepolia (public testnet facilitator, real USDC testnet transfers). Mainnet, Solana, the `upto` scheme and other facilitators are untested.
 - **Budgets are in token units, not dollars.** There is no price oracle. Use stablecoins.
 - **The durable store uses `node:sqlite`**, which Node still marks experimental. It lives in its own entry point (`@petrik0982/agent-spend-guard/sqlite`); importing the package root never loads it, and the default `MemoryStore` does not need it. Needs Node 22.13 or newer.

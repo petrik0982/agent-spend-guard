@@ -100,3 +100,24 @@ Remaining survivors, by kind:
 - **Message and label text** of internal fallbacks (`"UNKNOWN"`, `"not allowed"`, the console warning, the default `onAuditFailure`).
 - **Three `url: ""` / `""` fallbacks** that only matter for malformed hooks input.
 - `finally { clearTimeout }` of the approval timer: a leaked timer is not seen by a short test.
+
+
+## Targeted security gate (candidate, 2026-12-19)
+
+Run `npm run test:security-mutations`. The harness runs the named tests both before and after each deliberate edit
+in a disposable copy, and only accepts a failing named assertion. An invalid run or survivor is a failing gate.
+Local result: **8/8 killed**. This is not an aggregate mutation score and does not supersede historical Stryker results.
+
+| Mutant ID | What was regressed | Test |
+|---|---|---|
+| M-POLICY-BOOL | remove runtime boolean validation | policy-runtime.test.ts |
+| M-POLICY-SNAPSHOT | alias the caller's schemes array | policy-runtime.test.ts |
+| M-RECEIPT-NONCE | fall back to a different tracked authorization | nonce-matching.test.ts |
+| M-PRUNE | delete unresolved signature history | store-v2.test.ts |
+| M-HALT-EMPTY | truthiness rather than presence for halt admission | operator-controls.test.ts (only denial was insufficient; pin absence of intent as well) |
+| M-RESUME-ORDER | clear halt before auditing resume | operator-controls.test.ts |
+| M-SCHEMA | allow mutation of canonical EIP-3009 type field | signer.regressions.test.ts |
+| M-READY | report ready while halted | signer-ops.test.ts |
+
+The previous full Stryker output is historical. New full module runs and survivor classification against this candidate
+remain pending. Do not raise reported scores by inferring them from coverage or this hand-selected gate.

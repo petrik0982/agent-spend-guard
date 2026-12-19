@@ -11,7 +11,7 @@ What this project does **not** protect against. If one of these matters to you, 
 - **Mock-based attack suite.** `npm run attacks` plays hostile behaviour against a server we wrote. It shows what the
   guard does in those scenarios, not that no other attack exists.
 - **Coverage and mutation score** are published in `docs/COVERAGE.md` and `docs/MUTATION-LEDGER.md`; the mutation
-  score of the first measured module (75.9 %) is below the target.
+  scores are historical module-specific measurements, not a score of every new commit. The focused eight-mutant gate is separate.
 
 ## By design
 
@@ -22,7 +22,7 @@ What this project does **not** protect against. If one of these matters to you, 
 - **Audit durability is tested against kill -9, not against power loss.** Entries are fsynced, but whether the disk really persists them is up to the hardware and file system. Rotation does not archive or delete old files; do that yourself, and keep a recent `head` somewhere else.
 - **We cannot see the chain.** A signed authorization may be settled any time before it expires, so the signer counts every
   signature as spent for 24 h and the guard counts an unconfirmed payment for 24 h too. This can
-  under-use the budget; it never over-uses it.
+  under-use the budget. This accounting assumes reliable time, storage, and the supported signer/hook lifecycle.
 - **We read the chain only if you give the guard a `chainVerifier`.** The receipt is written by the resource server, which
   holds the signed authorization and can submit it itself, so the guard ignores what it says about the amount or the outcome:
   an unconfirmed signature counts in full for 24 h, like every signature in the signer. With a verifier, `guard.reconcile()`
@@ -53,12 +53,12 @@ What this project does **not** protect against. If one of these matters to you, 
 - **When the audit log cannot be written** (tested with injected failures and one real deleted directory): before a
   signature exists the payment is refused (`AUDIT_UNAVAILABLE`) and the reservation is given back. After a signature
   exists the result is kept, the spend stays counted, and the guard or signer halts; it stays halted after the disk
-  recovers until someone calls `resume()`, and `onAuditFailure` (default `console.error`) is called. A half-written
+  recovers until an operator successfully audits `resume()`, and `onAuditFailure` (default `console.error`) is called. A half-written
   last line is never appended to: the next write fails with `AuditWriteError` until the file is repaired. Not tested:
   a disk that fills mid-line on the real file system, and a log on a network drive.
 - **Tokens.** Static bearer tokens: rotation means editing the config and restarting the signer (two hashes may be valid at
   once, so no agent is cut off), there is no expiry, no per-token rate limit and no revocation list apart from removing the
-  hash. Roles are three: agent, admin, and the narrow `halt` / `stats` tokens. The address in the audit log is the TCP peer,
+  hash. Roles are agent, admin, halt-only, and stats-only. The address in the audit log is the TCP peer,
   which behind a proxy or a Docker bridge is the proxy; `x-forwarded-for` is deliberately not trusted.
 - **Allow-lists are required, but their content is yours.** `SpendGuard` refuses to start with an empty `allowedHosts` or
   `allowedPayTo` unless `allowAnyHost` / `allowAnyPayee` is passed (audited, with a warning). A list that is too wide
@@ -77,4 +77,5 @@ What this project does **not** protect against. If one of these matters to you, 
   creation and validity both ended before the cut-off, excluding unresolved signed/disputed rows); it is never called for you.
   The guard preserves settled lifetime totals and known payees. Do not use pruning as a retention policy on a signer's database: per-agent history and nonce memory must be retained. Not tested: a file on a network drive, a database
   with millions of rows, a power cut during migration (the step runs in one transaction, which SQLite guarantees).
-- **No metrics endpoint**, no request ids in the signer's audit entries, no dry-run (shadow) mode.
+- **No metrics endpoint**, no dry-run (shadow) mode. Signer requests have IDs in HTTP responses and relevant audit events. Liveness and readiness are distinct probes; readiness is not a write or key-provider test.
+- **Clock and crash gap:** injected time is tested, but production wall-clock jumps, snapshot rollback and delayed signing across reservation expiry need stronger accounting. See INVARIANTS.md.

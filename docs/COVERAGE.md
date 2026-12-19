@@ -1,5 +1,20 @@
 # Coverage baseline
 
+## Current candidate, 2026-12-19
+
+Measured locally on Node 24.24.0, Vitest 5.1.2, with `FC_SEED=20261219 FC_RUNS=300 npm run coverage`: 37 files, 711 tests passed. The v8 coverage floors were not lowered.
+
+| Metric | Measured | Existing floor |
+|---|---:|---:|
+| Lines | 98.54 % | 95 % |
+| Statements | 97.40 % | 92 % |
+| Branches | 94.69 % | 85 % |
+| Functions | 98.84 % | 95 % |
+
+The original main commit `918eace` passed 678 tests; the candidate adds 33 tests net and corrects two nonce tests that asserted the wrong behavior. Guard branch coverage: 89.23%; remote: 75.75%; signer service: 91.26%. These results are for this local run, not the Node matrix, Docker, or a mutation score.
+
+## Historical baseline (kept for comparison)
+
 Measured with `npm run coverage` (v8 provider) on 2026-12-18, 200 tests:
 
 | Metric | Measured | Enforced floor (`vitest.config.ts`) |
@@ -19,7 +34,7 @@ measurement rises, never lowered to make a build pass.
   `service.ts`, which are measured. Excluding them says something about the tool, not about their importance.
 - Files outside `src/` (examples, attacks, tests) are not measured.
 
-## Known weak spots (branches)
+## Historical weak spots (branches)
 
 | File | Branches | Gap |
 |---|---|---|

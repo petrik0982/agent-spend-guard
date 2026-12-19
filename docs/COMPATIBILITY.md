@@ -7,7 +7,7 @@
 | Chains | `eip155:*` only (Base Sepolia live-tested; others by unit tests) | other families are refused when a policy loads |
 | Schemes | `exact` (EIP-3009) | Permit2 and `upto` are refused by the signer |
 | Operating systems | Linux in CI; macOS (Docker) by the author | Windows is not tested |
-| Docker | image builds in CI via the tarball job; the compose services are run by the author | no image scan in CI yet |
+| Docker | the original compose services were run by the author; the new acceptance service requires owner-run validation | the tarball job checks npm packaging, not Docker builds; no image scan in CI yet |
 | Browsers | not applicable | |
 
 If a future SDK renames or drops a hook, the TypeScript build against that version fails and the integration tests fail; nothing in the guard detects it at run time. Pin the SDK range you have tested.

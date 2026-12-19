@@ -11,22 +11,26 @@ and to run a public testnet bug bounty, not something this repository can do for
 
 | # | Claim | Evidence | Limit |
 |---|---|---|---|
-| C1 | The agent process can spend at most `dailyBudget` per asset in any 24 h window, whatever the resource server says | `properties.test.ts` I1, I2, I6 (random histories, lying receipts, clock jumps); `untrusted-receipt.test.ts` | the guard counts what it signed; money moved by other means is not seen. Mainnet protection must also live on-chain |
+| C1 | The guard admits within `dailyBudget` per asset in its tested rolling accounting window regardless of receipts | `properties.test.ts` I1, I2, I6 (random histories, lying receipts, clock jumps); `untrusted-receipt.test.ts` | assumes the supported hook lifecycle, trusted time and persistent storage. Delayed callbacks and crashes between reserve and sign remain open. Mainnet protection must also live on-chain |
 | C2 | A receipt never frees budget; an unconfirmed signature counts 24 h; only a chain answer "unused" after `validBefore` + grace gives it back | `untrusted-receipt.test.ts`, `chain-reconcile.test.ts` | the chain answer is as honest as your RPC node |
 | C3 | Lifetime budget and "new recipient" survive restart and pruning | `store-v2.test.ts`, `properties.test.ts` I3 | SQLite store only; with `MemoryStore` a restart forgets |
 | C4 | Parallel processes on one SQLite file share one budget | `multiprocess.test.ts`, `properties.test.ts` I4 | one machine / one file system; not a network database |
 | C5 | The signer signs only EIP-3009 `TransferWithAuthorization`, one nonce once, within the agent's own policy | `signer*.test.ts`, `fuzz.test.ts` C | the key lives in a file (or your own `SignerAccount`); a stolen host means a stolen key |
-| C6 | A payment that cannot be written to the audit log is not signed; a crash cannot silently drop an acknowledged entry | `audit-failure.test.ts`, `audit-durability.test.ts` (kill -9) | power loss is not tested |
+| C6 | A failed write-ahead audit refuses signing; acknowledged log entries survive the tested process kills | `audit-failure.test.ts`, `audit-durability.test.ts` (kill -9) | power loss and exact DB/log/sign delivery atomicity are not tested |
 | C7 | Editing, deleting or reordering audit entries is detected; cutting the tail is detected with a saved head | `audit.test.ts`, `audit-keyed.test.ts`, `audit-durability.test.ts` | without an `auditKey` someone who can rewrite the whole file can rebuild it |
 | C8 | Text from a server cannot inject lines, escapes or bidi tricks into what the agent or a human reads | `sanitize.test.ts` | a plain sentence from a server is still a sentence; treat tool errors as data |
 | C9 | Hosts are matched on the host the URL parser connects to, not on text elsewhere in the URL | `fuzz.test.ts` A, `policy.test.ts` | IDN and exotic URL forms rely on Node's WHATWG `URL` |
 | C10 | Policies with a typo or a non-EVM chain fail at start-up | `signer-chain-facts.test.ts` | EVM only |
 | C11 | Nothing generated or secret is tracked in git | `repo-hygiene.test.ts`, gitleaks workflow | history before the check is not rewritten |
 | C12 | Safe against reentrancy, token bugs, facilitator bugs, chain reorgs | **not tested, not claimed** | out of scope |
+| C14 | Unknown/replayed nonce cannot consume a different pending signature; unresolved records survive pruning until accounted | `nonce-matching.test.ts`, `store-v2.test.ts` | nonce-less arrival-order ambiguity remains |
+| C15 | Signer observes halt before key invocation and before releasing an in-flight result; failed resume audit does not reopen | `operator-controls.test.ts` | already delivered signatures cannot be revoked; halt/resume is not atomic across processes |
+| C16 | Both live policy and canonical typed-data schema are frozen | `policy-runtime.test.ts`, `signer.regressions.test.ts` | not a sandbox for hostile signer code |
+| C17 | Two services sharing local SQLite admit exactly their configured per-agent budgets and retain nonce history across reopen | `signer-concurrent-budget.test.ts` | not a distributed store; no wallet-wide cap |
 | C13 | Works with every x402 client/server | **not claimed**: tested against `@x402/*` 2.34 and the bundled mock server | see `docs/COMPATIBILITY.md` |
 
 ## What "mutation score" means here
 
 Stryker breaks the code on purpose and counts how many breakages the tests notice. `policy.ts` 98 %, `audit.ts` 84 %,
-`money.ts` 92 %. It says the tests look at the code, not that the code is right; surviving mutants are listed and explained in
+`money.ts` 92 %. Those are historical Stryker measurements; the latest historical guard measurement was 85.5%. The separate focused mutation gate is not a full Stryker measurement. Coverage says the tests look at the code, not that the code is right; surviving mutants are listed and explained in
 `docs/MUTATION-LEDGER.md`.

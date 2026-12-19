@@ -8,7 +8,7 @@ the agent sees; the signer returns it in the JSON body and writes `sign_denied`.
 | Code | Meaning | What to do |
 |---|---|---|
 | `AUDIT_UNAVAILABLE` | the audit log cannot be written, so nothing is signed (guard: payment refused; signer: HTTP 503) | fix disk, directory or permissions; the next attempt works by itself |
-| `HALTED` | the kill switch is on (`halt()`, the stop file, or the signer's admin route) | find out why; `resume()` only when sure |
+| `HALTED` | the kill switch is on (`halt()`, the stop file, or the signer's admin route) | find out why; `resume()` only when sure and the audit write succeeds |
 | `SCHEME_NOT_ALLOWED` | the server asked for a payment scheme outside `schemes` | usually a server change; do not widen without reading the scheme |
 | `ASSET_NOT_ALLOWED` | token or network is not listed in `assets` | add it only if you mean to pay in it |
 | `INVALID_AMOUNT` | amount is not a positive plain integer string | a hostile or broken server; investigate |
@@ -55,3 +55,7 @@ the policy filtered out of the 402 before the client chose one (audit event `opt
 |---|---|---|
 | `refusing to start: a key kept in a file or an environment variable (plaintext) may only serve test networks` | an agent's policy lists a network that is not a known testnet (unknown chain ids count as main networks) | use a testnet; or an `external` (KMS/HSM) account; or, for a small hot wallet you accept to lose, `acknowledgePlaintextKeyOnMainnet` / `--i-accept-plaintext-key-on-mainnet` |
 | `cannot read the TLS files` | `config.tls` names a file that is missing or unreadable | fix the path or the permissions (`chmod 600` the key) |
+
+## Operational probes
+
+`GET /healthz` is liveness. `GET /readyz` returns HTTP 200 (`ready: true`) or 503 (`ready: false`) without sensitive details. It checks stop state access, not the key provider or audit write path. A signer halt observed during an asynchronous key operation returns `HALTED` without delivering the new signature; the budget remains charged.
