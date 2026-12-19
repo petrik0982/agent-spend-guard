@@ -77,3 +77,12 @@ it("fails closed on same-client alias, thrown lookup and hung endpoint", async (
   const b = { ...a, getChainId: () => new Promise<number>(() => {}) };
   expect(await independentFinalizedChainVerifier(() => [a, b], 5).authorizationState(query)).toBe("unknown");
 });
+
+it.each([
+  [false, true],
+  [true, false],
+])("refuses disagreement at same canonical block (%s, %s)", async (left, right) => {
+  const a = rpc(10n, left).client,
+    b = rpc(10n, right).client;
+  expect(await independentFinalizedChainVerifier(() => [a, b]).authorizationState(query)).toBe("unknown");
+});

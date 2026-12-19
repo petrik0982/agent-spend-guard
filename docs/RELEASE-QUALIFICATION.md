@@ -1,4 +1,4 @@
-# P10 — candidate qualification and independent review
+# Candidate qualification and independent review
 
 The qualification gate checks **consistency of evidence for the exact candidate SHA**, not authenticity
 of arbitrary local JSON. It intentionally never declares a release authorized, an audit complete or
@@ -10,7 +10,7 @@ the source, actual provider and chain records, target environment and unresolved
 One release candidate, one exact commit. First run the normal Docker acceptance, seven GitHub workflows
 (ci, CodeQL, secrets, container security scan, specification exploration, mutation, scale qualification),
 and the owner-run real Base Sepolia qualification in [TESTNET-QUALIFICATION.md](TESTNET-QUALIFICATION.md).
-The mutation workflow must have all eight jobs green and the raw reports must be reviewed. CI and
+The mutation workflow must have all nine jobs green (eight for historical P10) and the raw reports must be reviewed. CI and
 the scale workflow exercise local faults, not the actual production filesystem. Re-run the targeted
 KMS tests if the adapter, policy or caller changes; confirm the P7 CloudTrail evidence, and separately
 correlate the new two testnet Sign calls.
@@ -19,8 +19,8 @@ On the owner's host, from the exact candidate checkout:
 
 ```sh
 SHA=$(git rev-parse HEAD)
-BRANCH=petrik0982/audit3/release-p10-candidate
-EVIDENCE="$PWD/data/p10-evidence-$SHA"
+BRANCH=petrik0982/audit3/release-p18-candidate
+EVIDENCE="$PWD/data/p18-evidence-$SHA"
 mkdir -p "$EVIDENCE"
 gh run list --branch "$BRANCH" --commit "$SHA" --limit 100 \
   --json workflowName,headSha,status,conclusion,databaseId > "$EVIDENCE/runs.json"
@@ -49,7 +49,7 @@ audit keys, raw signed authorizations, private fixture databases or secret-beari
 | --- | --- |
 | Real KMS | Named principals; real provider loss/deadline/denied-sign from P7 and testnet calls from P8 corroborated by CloudTrail; no leaked credentials. |
 | Real settlement | Independently inspect Base Sepolia blocks/transactions, token events, nonce states, payer and receiver balances and signed/guard ledger; record third-party RPC/facilitator limitations. |
-| CI/security | Review exact candidate workflow artifacts, all eight mutation groups, surviving/no-coverage/timeout/compile results, CodeQL and actual signer image digest/scan. Investigate any new weakness; do not reduce thresholds. |
+| CI/security | Review exact candidate workflow artifacts, all nine mutation groups (eight for historical P10), surviving/no-coverage/timeout/compile results, CodeQL and actual signer image digest/scan. Investigate any new weakness; do not reduce thresholds. |
 | Scalability | Choose operator SLOs and target storage; measure sustained duration, p99, error/ambiguity rate and disk headroom at real cardinality. Hosted CI does not establish deployment SLOs. |
 | Recovery | Exercise authorized disposable staging infrastructure, external checkpoint retention and physical/storage failure drills; measure separate time to halted state and approved resumption, count missing post-checkpoint events. |
 | Independent review | Separate reviewer with no implementation involvement; dated signed findings, evidence, scope, candidate SHA, remediation and retest. Resolve blockers or explicitly keep the release non-production. |
@@ -64,3 +64,17 @@ audit keys, raw signed authorizations, private fixture databases or secret-beari
   No automated result replaces the reviewer's professional judgment or makes mainnet safe.
 
 See [independent review scope](INDEPENDENT-REVIEW.md) and [releasing](RELEASING.md).
+
+## P18 candidate extension
+
+Compared to historical P10, the current checker requires the ninth, financial-outbox Stryker group and the matching
+`stress-pending.jsonl` artifact (same million-row workload with every second seeded row ambiguous).
+Both scale reports must agree on the exact lifetime total and new-provider outcome census; unresolved
+exposure must be higher in the pending-heavy run. The operator supplies actual target SLO thresholds using
+`tools/scale-slo.mjs` separately. To inspect historical P10 evidence use the checker from the P10 SHA.
+A new release requires a fresh testnet run on the exact SHA and a read-only continuation drill; do not
+reuse a previous run's qualification file to satisfy the new candidate.
+
+P18 manual gates include independent collector integration and high-water mark, two separately operated
+RPCs, separate-host KMS/mTLS and PKI rotation/revocation, physical/storage fault qualification, and a signed
+external code review and penetration-test disposition. See [engagement charter](INDEPENDENT-REVIEW.md).

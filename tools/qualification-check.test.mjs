@@ -8,7 +8,7 @@ function evidence() {
   const runs = ["ci", "codeql", "secrets", "container security scan", "specification exploration", "mutation", "scale qualification"].map(
     (workflowName, i) => ({ workflowName, headSha: sha, status: "completed", conclusion: "success", databaseId: i + 1 }),
   );
-  return {
+  const e = {
     sha,
     runs,
     mutation: {
@@ -22,6 +22,7 @@ function evidence() {
         "signer-server",
         "signer-projection",
         "signer-kms-recovery",
+        "financial-outbox",
       ].map((group) => ({ name: "stryker (" + group + ")", status: "completed", conclusion: "success" })),
     },
     stress: {
@@ -95,6 +96,7 @@ function evidence() {
       ],
     },
   };
+  return { ...e, pendingStress: { ...e.stress, pendingEvery: 2, expectedOutstandingAtomic: "4500000000000000000000" } };
 }
 test("complete synthetic technical evidence never self-authorizes release", () => {
   const result = evaluateQualification(evidence());
@@ -110,6 +112,8 @@ const corruptions = [
   ["failed mutation job", (e) => (e.mutation.jobs[2].conclusion = "failure"), /mutation group not successful/],
   ["stale stress", (e) => (e.stress.candidate = "b".repeat(40)), /incomplete mixed scale/],
   ["unaccounted ambiguity", (e) => e.stress.outcomes.ambiguous--, /mixed exposure/],
+  ["missing pending stress", (e) => delete e.pendingStress, /unresolved-heavy scale/],
+  ["wrong pending census", (e) => (e.pendingStress.expectedLifetimeAtomic = "1"), /unresolved-heavy scale/],
   ["lost history", (e) => e.recovery.restoredRows--, /incomplete anchored recovery/],
   ["wrong testnet commit", (e) => (e.testnet.candidate = "b".repeat(40)), /incomplete real testnet/],
   ["same transaction twice", (e) => (e.testnet.payments[1].transaction = e.testnet.payments[0].transaction), /invalid payment inventory/],

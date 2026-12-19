@@ -149,7 +149,7 @@ describe("mutual TLS", () => {
   });
   it("binds a trusted leaf to the bearer principal, supports overlap, and denies removed pins", async () => {
     const current = new X509Certificate(fx("client.pem")).fingerprint256.replaceAll(":", "");
-    const replacement = "f".repeat(64);
+    const replacement = new X509Certificate(fx("client-next.pem")).fingerprint256.replaceAll(":", "");
     const pins = { "agent:a": [current, replacement], "role:admin": ["e".repeat(64)] };
     const url = await serve({ ...mtls(), clientPins: pins });
     const tls = { ca: fx("ca.pem"), cert: fx("client.pem"), key: fx("client.key.pem") };
@@ -165,8 +165,14 @@ describe("mutual TLS", () => {
       r.end();
     });
     expect(status).toBe(403); // same trusted CA, wrong principal
+    const nextTls = { ca: fx("ca.pem"), cert: fx("client-next.pem"), key: fx("client-next.key.pem") };
+    expect((await createRemoteSigner({ url, token: TOKEN, tls: nextTls })).address).toBe(account.address);
     const rotated = await serve({ ...mtls(), clientPins: pins });
     await expect(createRemoteSigner({ url: rotated, token: TOKEN, tls })).rejects.toThrow(/FORBIDDEN/);
+    expect((await createRemoteSigner({ url: rotated, token: TOKEN, tls: nextTls })).address).toBe(account.address);
+    const revoked = await serve({ ...mtls(), clientCrl: fx("revoked-client.crl.pem"), clientPins: { "agent:a": [current, replacement] } });
+    await expect(createRemoteSigner({ url: revoked, token: TOKEN, tls })).rejects.toThrow();
+    expect((await createRemoteSigner({ url: revoked, token: TOKEN, tls: nextTls })).address).toBe(account.address);
   });
 
   it("rejects malformed, shared, empty and non-mTLS pin configurations", () => {
@@ -309,6 +315,14 @@ describe("config file", () => {
     agents: { a: agentFor(BASE_SEPOLIA) },
   };
   const parse = (extra: Record<string, unknown>) => parseSignerConfig({ ...base, ...extra }, { ephemeral: false, stdoutAudit: false });
+  it("validates client certificate pin and CRL configuration", () => {
+    const pins = { "agent:a": ["A".repeat(64)] };
+    const tls = { certFile: "cert", keyFile: "key", clientCaFile: "ca", clientCrlFile: "crl", clientPins: pins };
+    expect(parse({ tls }).tls).toEqual({ ...tls, clientPins: { "agent:a": ["a".repeat(64)] } });
+    expect(() => parse({ tls: { ...tls, clientCaFile: undefined } })).toThrow("require clientCaFile");
+    expect(() => parse({ tls: { ...tls, clientCrlFile: 1 } })).toThrow("must be a path");
+  });
+
   it("reads the tls block and the acknowledgement", () => {
     const c = parse({ tls: { certFile: "/c.pem", keyFile: "/k.pem", clientCaFile: "/ca.pem" }, acknowledgePlaintextKeyOnMainnet: true });
     expect(c.tls).toEqual({ certFile: "/c.pem", keyFile: "/k.pem", clientCaFile: "/ca.pem" });

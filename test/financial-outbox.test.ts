@@ -67,3 +67,48 @@ it("commits transitions and audit intent together, retries lost collector respon
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("replays a committed collector prefix after response loss, even with a concurrent writer and changed batch size", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "asg-outbox-two-writers-"));
+  const path = join(dir, "ledger.db");
+  const a = new SqliteStore(path),
+    b = new SqliteStore(path);
+  try {
+    const outbox = a.financialOutbox(),
+      other = b.financialOutbox();
+    const stream = outbox.enable();
+    expect(other.enable()).toBe(stream);
+    a.atomically((tx) => tx.insert(record));
+    const collected = new Map<number, string>();
+    const collect: Parameters<typeof outbox.deliver>[0] = async (batch) => {
+      for (const e of batch.events) {
+        const old = collected.get(e.seq);
+        if (old !== undefined) expect(old).toBe(e.payload);
+        collected.set(e.seq, e.payload);
+      }
+      return { stream: batch.stream, digest: batch.digest };
+    };
+    const prefix = outbox.peek(1);
+    await expect(
+      outbox.deliver(async (batch) => {
+        await collect(batch); // the external receiver really committed before losing the reply
+        b.atomically((tx) => tx.update(record.id, { state: "ambiguous" }));
+        throw new Error("lost after commit");
+      }, 1),
+    ).rejects.toThrow("lost after commit");
+    expect(other.peek(1)).toEqual(prefix);
+    expect(await other.deliver(collect, 2)).toBe(2);
+    expect(collected.size).toBe(2);
+    expect(() => outbox.acknowledge(prefix, prefix)).toThrow();
+    expect(
+      await outbox.deliver(() => {
+        throw new Error("empty queue must not contact collector");
+      }),
+    ).toBe(0);
+    for (const limit of [0, -1, 1.5, 1001, NaN]) expect(() => outbox.peek(limit)).toThrow("batch limit");
+  } finally {
+    b.close();
+    a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

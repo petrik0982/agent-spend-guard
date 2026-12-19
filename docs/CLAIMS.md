@@ -45,3 +45,16 @@ not establish that those controls are implemented or production-safe. The testne
 ## Second audit follow-up evidence
 
 See [AUDIT2-STATUS.md](AUDIT2-STATUS.md) for ASG-01 through ASG-09, the partial/open requirements and current candidate measurements. The tests establish scoped software behavior, not real chain-level settlement guarantees.
+
+## P11–P18 candidate claims (bounded)
+
+| Claim | Evidence | Boundary |
+| --- | --- | --- |
+| Finishing a sealed testnet scenario cannot issue new signatures | read-only checkpoint entry point and integrity tests | real new SHA testnet resume drill pending |
+| Source financial transitions share transaction with opt-in outbox | SQLite trigger and rollback/restart/delivery checks | separate from keyed semantic JSONL; external sink and independent rollback anchor not supplied |
+| Independent finalized RPC disagreement is never a refund | generated synthetic observations and directed agreement/fork/deadline cases | independence and real external RPC behavior must be qualified |
+| CA-trusted leaf cannot use a mismatched bearer identity when pinned | TLS handshake integration, pin rotation and CRL fixture | external managed PKI and deployed revocation remain open |
+| Unresolved liabilities remain charged with indexed projection | independent source oracle, migration/recovery and exact benchmark | one local writer authority; no multi-host backend or SLO promise |
+
+The owner-reported P10 acceptance applies to its exact SHA. The new candidate requires fresh CI, actual
+testnet/KMS and staging gates. No independent external security assessment has yet been performed.

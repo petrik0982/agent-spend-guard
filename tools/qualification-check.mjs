@@ -21,6 +21,7 @@ const groups = [
   "signer-server",
   "signer-projection",
   "signer-kms-recovery",
+  "financial-outbox",
 ];
 const hex = (v, n) => typeof v === "string" && new RegExp("^0x[0-9a-fA-F]{" + n + "}$").test(v);
 const atomic = (v) => typeof v === "string" && /^(0|[1-9][0-9]*)$/.test(v);
@@ -30,7 +31,7 @@ const need = (condition, message) => {
   if (!condition) throw new Error("qualification: " + message);
 };
 
-export function evaluateQualification({ sha, runs, mutation, stress, recovery, testnet }) {
+export function evaluateQualification({ sha, runs, mutation, stress, pendingStress, recovery, testnet }) {
   need(typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha), "invalid candidate SHA");
   need(Array.isArray(runs), "missing GitHub runs");
   const runIds = {};
@@ -80,6 +81,36 @@ export function evaluateQualification({ sha, runs, mutation, stress, recovery, t
       stress.p95Ms <= stress.p99Ms &&
       stress.p99Ms <= stress.maxMs,
     "invalid scale metrics",
+  );
+  need(
+    pendingStress?.candidate === sha &&
+      pendingStress.store === "sqlite" &&
+      pendingStress.profile === "mixed" &&
+      pendingStress.audit === true &&
+      pendingStress.historyRows === stress.historyRows &&
+      pendingStress.agents === stress.agents &&
+      pendingStress.concurrency === stress.concurrency &&
+      pendingStress.samples === stress.samples &&
+      pendingStress.providerCalls === stress.providerCalls &&
+      pendingStress.pendingEvery === 2 &&
+      pendingStress.outcomes?.ambiguous === failures &&
+      pendingStress.outcomes?.signed === stress.samples - failures &&
+      pendingStress.expectedLifetimeAtomic === stress.expectedLifetimeAtomic &&
+      atomic(pendingStress.expectedOutstandingAtomic) &&
+      BigInt(pendingStress.expectedOutstandingAtomic) > BigInt(stress.expectedOutstandingAtomic) &&
+      [
+        pendingStress.p50Ms,
+        pendingStress.p95Ms,
+        pendingStress.p99Ms,
+        pendingStress.maxMs,
+        pendingStress.admissionsPerSec,
+        pendingStress.diskBytes,
+        pendingStress.rssBytes,
+      ].every(positive) &&
+      pendingStress.p50Ms <= pendingStress.p95Ms &&
+      pendingStress.p95Ms <= pendingStress.p99Ms &&
+      pendingStress.p99Ms <= pendingStress.maxMs,
+    "incomplete unresolved-heavy scale evidence",
   );
   need(
     recovery?.candidate === sha &&
@@ -177,12 +208,14 @@ export function evaluateQualification({ sha, runs, mutation, stress, recovery, t
     runIds,
     paidAtomic: testnet.paidAtomic,
     stressP99Ms: stress.p99Ms,
+    unresolvedHeavyP99Ms: pendingStress.p99Ms,
     haltedRecoveryMs: recovery.haltedRecoveryMs,
     releaseAuthorized: false,
     manualGates: [
       "independently inspect CloudTrail and actual chain receipts",
       "review raw mutation artifacts and scan",
       "target staging SLO/storage and external checkpoint qualification",
+      "independent RPC and separate-host KMS/mTLS, PKI revocation and external outbox collector qualification",
       "independent reviewer findings/sign-off",
     ],
   };
@@ -201,6 +234,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         runs: read("runs.json"),
         mutation: read("mutation.json"),
         stress: JSON.parse(lines[0]),
+        pendingStress: read("stress-pending.jsonl"),
         recovery: read("recovery.json"),
         testnet: read("testnet.json"),
       }),

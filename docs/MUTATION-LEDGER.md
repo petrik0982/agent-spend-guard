@@ -258,3 +258,16 @@ weakening mutations remove finalized-block bounds, exact transfer amount, or mat
 nonce; the corresponding negative proof tests reject each weakened predicate. The tests are
 synthetic observations and do not prove an external RPC or facilitator is honest. The 32/32 result
 is not a Stryker score. Fresh complete eight-group mutation evidence remains required for this SHA.
+
+## P18 incremental evidence
+
+The existing eight audit3 group floors remain unchanged. A separate local full Stryker
+measurement for `src/financial-outbox.ts` on P17 (`52ee9a2b1f8b52177f23bf653e666ae55f35cf35`)
+reported 94 generated mutants: 49 killed, 26 survived, 2 no coverage, 17 compile errors,
+0 timeouts and 0 runtime errors. Valid mutation score and killed-only both 63.64%.
+The baseline records that source SHA separately. The new group's gate must not regress
+from measured evidence; it does not certify the remaining 28 executable undetected mutants.
+A further response-loss test was added after this measurement. The raw report belongs
+to the local measurement, not the final candidate. Full fresh nine-group CI and survivor
+triage remain open. The targeted campaign detected 37/37 separately, including the new
+transactional outbox, independent observation, mTLS identity and projection checks.

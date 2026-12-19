@@ -121,6 +121,20 @@
       "minMutantsByFile": {
         "src/signer/service.ts": 843
       }
+    },
+    "financial-outbox": {
+      "sha": "52ee9a2b1f8b52177f23bf653e666ae55f35cf35",
+      "runId": "local-node24",
+      "files": ["src/financial-outbox.ts"],
+      "counts": {
+        "CompileError": 17,
+        "Killed": 49,
+        "Survived": 26,
+        "NoCoverage": 2
+      },
+      "minMutantsByFile": {
+        "src/financial-outbox.ts": 94
+      }
     }
   }
 }

@@ -62,7 +62,7 @@ export function writeOnce(dir: string, name: string, data: string) {
   }
 }
 
-function stateDigest(dir: string, key: string, facts: Pick<Facts, "signerHead" | "guardHead">) {
+function stateDigest(dir: string, key: string, facts: Pick<Facts, "signerHead" | "guardHead" | "signed" | "guard">) {
   const digest = createHash("sha256");
   for (const [dbName, logName, head] of [
     ["ledger.db", "signer-audit.jsonl", facts.signerHead],
@@ -80,13 +80,47 @@ function stateDigest(dir: string, key: string, facts: Pick<Facts, "signerHead" |
       db.exec("BEGIN");
       const rows = db.prepare("SELECT * FROM spends ORDER BY id").all();
       const flags = db.prepare("SELECT * FROM flags ORDER BY key").all();
+      assert.ok(
+        flags.some((f) => f.key === "halted" && typeof f.value === "string"),
+        "controller must remain halted",
+      );
       if (dbName === "ledger.db") {
-        assert.ok(
-          flags.some((f) => f.key === "halted" && typeof f.value === "string"),
-          "signer must remain halted",
-        );
         assert.equal(flags.find((f) => f.key === "auditCheckpoint")?.value, JSON.stringify(head));
       }
+      // Independently correlate the facts in the checkpoint with the actual source ledger, not just its digest.
+      const actual = rows
+        .filter((r) => dbName === "ledger.db" || r.state !== "failed")
+        .map((r) => [
+          r.id,
+          r.state,
+          r.network,
+          r.asset,
+          r.amount,
+          r.payer,
+          r.pay_to,
+          r.nonce,
+          r.tx_hash,
+          r.created_at,
+          r.expires_at,
+          r.valid_until,
+        ]);
+      const expected = (dbName === "ledger.db" ? facts.signed : facts.guard)
+        .map((r) => [
+          r.id,
+          r.state,
+          r.network,
+          r.asset,
+          r.amount,
+          r.payer ?? null,
+          r.payTo,
+          r.nonce ?? null,
+          r.txHash ?? null,
+          r.createdAt,
+          r.expiresAt,
+          r.validUntil ?? null,
+        ])
+        .sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0));
+      assert.deepEqual(actual, expected, "scenario state changed: source ledger differs from checkpoint facts");
       digest.update(JSON.stringify([dbName, rows, flags]));
     } finally {
       db.close();

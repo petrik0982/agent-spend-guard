@@ -5,6 +5,17 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 
 ## [Unreleased]
 
+### P11–P18 assurance candidate
+
+- P11: observable finality polling and sealed, read-only continuation of completed testnet scenarios; no repeated payment.
+- P12: single assurance entry point, trust-boundary diagram, production requirements, compatibility and migration guide.
+- P13: opt-in SQLite financial transition outbox (schema 5); acknowledged exact-prefix delivery with durable retries. Existing keyed audit is unchanged.
+- P14: independent two-RPC finalized agreement, conservative disagreement/timeout handling.
+- P15: optional mTLS leaf-to-principal pins, controlled rotation and PEM CRL support; external PKI remains the operator's responsibility.
+- P16: schema 6 exact unresolved projection and indexed bounded quota, unresolved-heavy workload and configurable SLO gate.
+- P17: separate atomic admission and provider deadline/verification within signer lifecycle.
+- P18: expanded exact-candidate release gates and independent staging penetration-review charter. Not a production authorization.
+
 ### P8–P10 qualification follow-up
 
 - Opt-in real Base Sepolia x402/KMS qualification with finalized receipt, transfer and nonce proof, exact payer/receiver balance reconciliation, isolated 0.002 testnet USDC cap, persistent private ledgers and refusal/restart evidence. Legacy demo remains available.

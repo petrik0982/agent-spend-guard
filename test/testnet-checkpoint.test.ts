@@ -36,6 +36,8 @@ it("pins a completed scenario, refuses missing, tampered, changed or wrong-candi
         url: "agent:live",
       }));
       signer.atomically((tx) => rows.forEach((r) => tx.insert(r)));
+      guard.setFlag("halted", "complete");
+      guard.atomically((tx) => rows.forEach((r) => tx.insert(r)));
       const facts: Parameters<typeof saveScenario>[1] = {
         candidate: "candidate",
         started: "test",
@@ -60,6 +62,7 @@ it("pins a completed scenario, refuses missing, tampered, changed or wrong-candi
         guardHead: logs[1]!.head,
       };
       expect(() => saveScenario(dir, { ...facts, refusedChecks: [] })).toThrow();
+      expect(() => saveScenario(dir, { ...facts, signed: rows.map((r) => ({ ...r, amount: "1" })) })).toThrow("source ledger differs");
       saveScenario(dir, facts);
       expect(loadScenario(dir, "candidate")).toEqual(facts);
       expect(() => loadScenario(dir, "other")).toThrow("another candidate");

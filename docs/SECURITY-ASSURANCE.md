@@ -70,3 +70,15 @@ remain outstanding.
 
 No mainnet readiness, independent audit, distributed financial store or universal x402 compatibility is claimed.
 Each new candidate requires renewed automation, relevant external integration acceptance and manual review.
+
+## P11–P18 candidate additions
+See [candidate status and measured workload evidence](P11-P18-STATUS.md).
+
+- [Testnet checkpoint and continuation](TESTNET-QUALIFICATION.md): progress and read-only resume after a sealed scenario.
+- [Transactional financial outbox](FINANCIAL-OUTBOX.md): opt-in exact source transitions and acknowledged delivery interface.
+- [Production requirements](PRODUCTION.md): independent finalized RPCs, explicit principal-to-certificate binding and CRL.
+- [Schema migrations](SQLITE-MIGRATIONS.md) and [scaling](AUDIT3-SCALING.md): schema 6 exact unresolved exposure and bounded quota lookup.
+- [Independent review charter](INDEPENDENT-REVIEW.md): authorized staging-only scope and evidence expectations.
+
+These are candidate features; previous owner evidence does not certify them. New external
+integration and penetration testing remain required.

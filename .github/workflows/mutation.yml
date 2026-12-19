@@ -38,7 +38,18 @@ jobs:
       # One file group per job: a single run over all of src/ would take hours (policy.ts alone took 14 minutes on a
       # 2-core machine), and split like this a failure points at the module that has weak tests.
       matrix:
-        name: [policy, guard, money-audit-store, signer-service, signer-parsing, signer-server, signer-projection, signer-kms-recovery]
+        name:
+          [
+            policy,
+            guard,
+            money-audit-store,
+            signer-service,
+            signer-parsing,
+            signer-server,
+            signer-projection,
+            signer-kms-recovery,
+            financial-outbox,
+          ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

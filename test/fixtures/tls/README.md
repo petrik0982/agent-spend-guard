@@ -7,3 +7,7 @@ and protect nothing: never use them anywhere except in tests. Valid for 100 year
 - `other-ca.pem` signs `intruder.pem`: a client the signer must refuse because its CA is not the trusted one.
 
 Regenerate with openssl if you ever need to; nothing else depends on the bytes.
+
+- `client-next.pem` is a second leaf signed by the same fixture CA for controlled overlap/rotation.
+- `revoked-client.crl.pem` revokes the original `client.pem` but not the replacement.
+  Both private keys and the CA are public disposable test fixtures.

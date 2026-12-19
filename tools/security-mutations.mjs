@@ -13,6 +13,46 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mutations = [
   {
+    id: "M-OUTBOX-ACK",
+    file: "src/financial-outbox.ts",
+    before: "receipt.digest !== current.digest",
+    after: "false",
+    test: "test/financial-outbox.test.ts",
+    expected: "acknowledges only the exact pending prefix",
+  },
+  {
+    id: "M-RPC-DISAGREE",
+    file: "src/chain.ts",
+    before: "usedA !== usedB",
+    after: "false",
+    test: "test/independent-rpc.test.ts",
+    expected: "refuses disagreement at same canonical block",
+  },
+  {
+    id: "M-CERTIFICATE-BINDING",
+    file: "src/signer/server.ts",
+    before: "!pins[principal]?.includes(fingerprint)",
+    after: "false",
+    test: "test/tls-and-keysource.test.ts",
+    expected: "binds a trusted leaf",
+  },
+  {
+    id: "M-TESTNET-CHECKPOINT-MAC",
+    file: "examples/live/testnet-checkpoint.ts",
+    before: 'timingSafeEqual(Buffer.from(envelope.mac, "hex"), Buffer.from(mac(key, envelope.payload), "hex"))',
+    after: "true",
+    test: "test/testnet-checkpoint.test.ts",
+    expected: "pins a completed scenario",
+  },
+  {
+    id: "M-UNRESOLVED-PROJECTION",
+    file: "src/signer-ledger.ts",
+    before: `const outstanding = totals("bucket=?", FOREVER, "('signing','ambiguous')").settled;`,
+    after: "const outstanding = 0n;",
+    test: "test/signer-projection.test.ts",
+    expected: "migrates a v5 ledger",
+  },
+  {
     id: "M-TESTNET-FINALITY",
     file: "examples/live/testnet-proof.ts",
     before: " && r.blockNumber <= e.after.number",

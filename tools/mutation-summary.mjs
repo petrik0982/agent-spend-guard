@@ -53,7 +53,7 @@ export function evaluateMutationReport(report, group, sourceReader = (file) => r
   return {
     sha: process.env.GITHUB_SHA ?? "local",
     group: group ?? "informational",
-    baselineSha: baseline.sha,
+    baselineSha: expected?.sha ?? baseline.sha,
     counts,
     valid: denominator,
     score: percent(detected(counts), denominator),

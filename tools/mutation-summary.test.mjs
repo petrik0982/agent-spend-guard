@@ -92,3 +92,19 @@ test("requires SQLite statement boundary coverage and rejects previously recogni
   delete report.files["src/sqlite-statement.ts"];
   assert.throws(evaluate, /missing source file/);
 });
+
+test("new financial outbox has its own measured source baseline and rejects regression", () => {
+  const group = "financial-outbox",
+    entry = baseline.groups[group],
+    file = entry.files[0],
+    report = {
+      schemaVersion: "1.0",
+      files: { [file]: { source: "fixture", mutants: makeMutants(entry.counts) } },
+    };
+  const evaluate = () => evaluateMutationReport(report, group, () => "fixture");
+  assert.equal(evaluate().baselineSha, entry.sha);
+  assert.equal(evaluate().score, "63.64");
+  assert.equal(evaluate().passed, true);
+  report.files[file].mutants.find((m) => m.status === "Killed").status = "Survived";
+  assert.equal(evaluate().passed, false);
+});
