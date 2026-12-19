@@ -1,7 +1,7 @@
 # Third audit follow-up — acceptance ledger
 
 Baseline: owner-confirmed main dab0664ea74d4ef391bff5fce0ba2415dba4c1b8. Date: 2026-12-19.
-The six stages are successive integration branches under petrik0982/audit3/; merge in order, not as independent
+The initial six stages and P6 follow-up are successive integration branches under petrik0982/audit3/; merge in order, not as independent
 cherry-picks. Source, lockfile, existing public imports, defaults and original tests are retained except
 documented intentional schema and safety changes. No new production dependency is introduced.
 
@@ -13,6 +13,7 @@ documented intentional schema and safety changes. No new production dependency i
 | P3 load and validation | 1k–1M history load, dense boundary and audit profiles, independent two-backend specification, multiprocess wallet lifetime conservation, additional targeted mutations. | Real provider latency, sys/fsync and process contention on deployment hardware; no distributed SQLite support. |
 | P4 release gates | Fresh Stryker matrix includes new modules; raw outcome summaries and artifacts; signer image Trivy vulnerability and secrets gate. | Actual GitHub workflow execution on candidate, all reports reviewed; scores and scanner findings unknown until run. |
 | P5 docs and acceptance | Updated runbooks, limits, compatibility, evidence, clean git bundle and owner-run commands. | Independent audit by a separate reviewer and resolution/retest of findings. |
+| P6 container hardening | Owner scan found 45 HIGH/CRITICAL finding records in the prior image; distroless Debian 13 runtime, preserved UID, verified-digest CI build and shell-free smoke/gates. | Actual P6 builds, base-signature verification and scans on owner architecture and CI; do not certify until both pass. |
 
 ## Evidence
 
@@ -24,8 +25,8 @@ The prior main's CI/CodeQL/secrets/specification were confirmed by the owner. Do
 this candidate. All 27 targeted mutants were killed by their named assertions; these are deliberate named security regressions, not a Stryker score.
 The complete fresh Stryker campaign is configured without incremental reuse. Installation in the local sandbox
 failed because the registry packages are not in the offline npm cache; GitHub or the owner's network is required.
-Docker and Trivy are not installed here; no candidate container report exists yet.
-The scan uses a checksum-pinned scanner release and freshly retrieved vulnerability DB; a failed scan is not waived.
+Docker and Trivy are not installed here. The owner passed the initial local Docker acceptance and provided a Trivy scan for the P5 image (45 HIGH/CRITICAL records); P6 has not yet been built or scanned here or by the owner. See [CONTAINER-SECURITY.md](CONTAINER-SECURITY.md).
+The scan uses a checksum-pinned scanner release and freshly retrieved vulnerability DB; P6 rejects HIGH/CRITICAL vulnerabilities and findings from the secret scanner at any severity. A failed scan is not waived.
 No new independent external audit has been performed. The explicit independent reviewer charter is a deliverable,
 not a completed audit.
 

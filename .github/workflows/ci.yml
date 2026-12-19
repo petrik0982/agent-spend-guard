@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, "petrik0982/audit3/p6-container-hardening"]
   pull_request:
 
 # Least privilege: the jobs only read the repository. Anything that needs more says so on the job.
@@ -128,15 +128,20 @@ jobs:
       - run: npm ci --prefix runtime --omit=dev --ignore-scripts
       - run: npm audit --prefix runtime --omit=dev --audit-level=high
       - run: npm sbom --prefix runtime --omit=dev --sbom-format cyclonedx > signer-sbom.json
-      - run: docker build --target signer -t asg-signer:ci .
-      - name: unprivileged minimal runtime
-        run: |
-          docker run --rm --entrypoint node asg-signer:ci -e 'if(process.getuid() === 0) process.exit(1); import("./dist/signer/index.js").then(m => { if(typeof m.SignerService !== "function") process.exit(1) })'
-          docker run --rm --entrypoint sh asg-signer:ci -c 'test ! -d node_modules/typescript && test ! -d node_modules/vitest && test ! -d node_modules/@x402'
-          docker image inspect asg-signer:ci > signer-image.json
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v4.1.4
+      - run: bash tools/build-signer-image.sh asg-signer:ci reports/container
+        env:
+          ASG_VERIFY_BASE_SIGNATURE: "1"
+      - name: unprivileged minimal runtime and durable signer restart
+        run: bash tools/signer-container-smoke.sh asg-signer:ci
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: signer-runtime-evidence
           path: |
             signer-sbom.json
-            signer-image.json
+            reports/container/signer-image.json
+            reports/container/signer-base-ref.txt
+            reports/container/signer-builder-ref.txt
+            reports/container/signer-base-signature.json

@@ -7,7 +7,7 @@
 | Chains | `eip155:*` only (Base Sepolia live-tested; others by unit tests) | other families are refused when a policy loads |
 | Schemes | `exact` (EIP-3009) | Permit2 and `upto` are refused by the signer |
 | Operating systems | Linux in CI; macOS (Docker) by the author | Windows is not tested |
-| Docker | the original compose services were run by the author; the new acceptance service requires owner-run validation | candidate CI builds and checks the signer runtime and emits SBOM; owner must still verify Docker and image scan |
+| Docker | the original compose services were run by the author; the new acceptance service requires owner-run validation | P5 Docker acceptance owner-run passed; P6 shell-free Debian 13 Node 22 signer image retains UID/GID 1000, but must be rescanned and smoke-tested on each supported platform |
 | Browsers | not applicable | |
 
 If a future SDK renames or drops a hook, the TypeScript build against that version fails and the integration tests fail; nothing in the guard detects it at run time. Pin the SDK range you have tested.

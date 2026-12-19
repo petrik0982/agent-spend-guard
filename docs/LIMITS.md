@@ -68,7 +68,7 @@ What this project does **not** protect against. If one of these matters to you, 
   be spent); the caller sees a 3xx. A redirect that changes a POST into a GET drops the body. Not tested: HTTP/2,
   proxies, a non-Node `fetch`.
 - **SQLite store:** synchronous (a busy database blocks the event loop for up to 5 s) and it relies on `node:sqlite`,
-  which Node still marks experimental. The file carries a schema version (`PRAGMA user_version`, currently 3); a file
+  which Node still marks experimental. The file carries a schema version (`PRAGMA user_version`, currently 4); a file
   from before versions existed is upgraded in place on first open, a file from a newer version is refused. There is no
   downgrade. Records are kept until you call `SqliteStore.prune(olderThanMs)` (minimum 2 days; removes only records whose
   creation and validity both ended before the cut-off, excluding unresolved signing/ambiguous/signed/disputed rows); it is never called for you.
@@ -81,3 +81,5 @@ What this project does **not** protect against. If one of these matters to you, 
 
 The authorization admission cap is not a cap on debits settled in a later rolling window; per-agent allowances alone are not wallet-wide allowances. Optional aggregate wallet policy, durable halt epochs and unknown-outcome retention now address three earlier witnesses within a shared ledger. Wall-clock changes across downtime can still alter budget windows. An external provider exception is not proof that a signature never escaped. See [SPECIFICATION-TESTING.md](SPECIFICATION-TESTING.md) for bounded witnesses and
 proposed stronger requirements. Do not use those proposed controls as current guarantees.
+
+- **Container supply chain.** The minimal signer image removes global build tools, uses current Debian 13 Distroless and is subject to a digest-specific scan and vendor signature gate. This does not prove no embedded runtime bugs, no build-time dependency risk or a clean host. A new image or scanner DB requires new evidence; see [CONTAINER-SECURITY.md](CONTAINER-SECURITY.md).

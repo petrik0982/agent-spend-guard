@@ -5,6 +5,12 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 
 ## [Unreleased]
 
+### Container hardening (P6)
+
+- **Container operator change:** the signer runtime now uses shell-free Node 22 Distroless Debian 13. No global npm/Yarn/Corepack tools or compiler; UID/GID 1000, CLI commands, volume paths and HTTP healthcheck semantics are retained. Debugging through `sh` inside the signer is no longer supported.
+- Pin current runtime and builder digests for acceptance; CI verifies the runtime vendor signature, runs the actual image with a disposable volume and tests a synthetic signature and restart budget/nonce persistence.
+- Preserve the HIGH/CRITICAL CVE gate and reject every detected secret; CI report strips raw snippets and image configuration. A failed Stryker, container smoke or scan remains a blocker. Actual P6 Docker/Trivy evidence must be supplied by owner or CI.
+
 ### Audit follow-up (third review)
 
 - **BREAKING:** SQLite schema 4 adds exact transactional signer accounting projections. One-way migration; take an offline backup and stop all writers before upgrade. Wallet-wide and per-agent accounting preserve strict time boundaries and arbitrary-precision amounts.
