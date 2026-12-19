@@ -61,12 +61,14 @@ describe.each(stores)("%s running totals", (_n, make) => {
       expect(tx.isKnownPayee(PAY_TO)).toBe(false);
       tx.update("a", { state: "signed" });
       tx.update("a", { state: "disputed" });
-      tx.update("a", { state: "failed" });
       expect(tx.settledTotal(BASE_SEPOLIA, A1)).toBe(0n);
       tx.update("a", { state: "settled" });
       expect(tx.settledTotal(BASE_SEPOLIA, A1)).toBe(1000n);
       tx.update("a", { state: "settled", txHash: "0x1" }); // a second settled update adds nothing
       tx.update("a", { amount: "5" });
+      tx.update("a", { state: "disputed" });
+      expect(tx.presumeSpent(Number.MAX_SAFE_INTEGER)).toBe(0);
+      expect(tx.get("a")).toMatchObject({ state: "settled", amount: "1000" });
       expect(tx.settledTotal(BASE_SEPOLIA, A1)).toBe(1000n);
       expect(tx.isKnownPayee(PAY_TO.toUpperCase().replace("0X", "0x"))).toBe(true); // case-insensitive
     });

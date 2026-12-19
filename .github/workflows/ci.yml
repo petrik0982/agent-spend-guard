@@ -48,6 +48,7 @@ jobs:
       - name: targeted security mutations
         if: matrix.node == '24'
         run: |
+          set -o pipefail
           mkdir -p reports
           npm run test:security-mutations | tee reports/security-mutations.txt
       - uses: actions/upload-artifact@v4

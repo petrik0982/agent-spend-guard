@@ -25,7 +25,10 @@ jobs:
           - { name: guard, files: "src/guard.ts" }
           - { name: money-audit-store, files: "src/money.ts,src/audit.ts,src/store.ts,src/store-sqlite.ts" }
           - { name: signer-service, files: "src/signer/service.ts" }
-          - { name: signer-parsing, files: "src/signer/typed-data.ts,src/signer/config.ts,src/signer/remote.ts" }
+          - {
+              name: signer-parsing,
+              files: "src/signer/typed-data.ts,src/signer/config.ts,src/remote.ts,src/signer/key-source.ts,src/chain.ts,src/sanitize.ts",
+            }
           - { name: signer-server, files: "src/signer/server.ts" }
     steps:
       - uses: actions/checkout@v4

@@ -13,6 +13,47 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mutations = [
   {
+    id: "M-AUDIT-EXACT-HEAD",
+    file: "src/audit.ts",
+    before: "headSeen = at.hash === opts.head.hash;",
+    after: "headSeen = true;",
+    test: "test/audit2-regressions.test.ts",
+    expected: "entire HMAC history",
+  },
+  {
+    id: "M-OUTSTANDING",
+    file: "src/policy.ts",
+    before: 'if (r.state === "settled" || isOutstanding(r)) return true;',
+    after: 'if (r.state === "settled") return true;',
+    test: "test/audit2-regressions.test.ts",
+    expected: "real SDK call keeps the reservation",
+  },
+  {
+    id: "M-TERMINAL",
+    file: "src/store.ts",
+    before: 'if (r.state === "settled" || r.state === "failed" || r.state === "expired") return false;',
+    after: 'if (r.state === "failed" || r.state === "expired") return false;',
+    test: "test/audit2-regressions.test.ts",
+    expected: "terminal totals cannot reopen",
+  },
+  {
+    id: "M-WALLET-CAP",
+    file: "src/signer/service.ts",
+    before: 'if (cap.action !== "allow")',
+    after: "if (false)",
+    test: "test/audit2-regressions.test.ts",
+    expected: "wallet-wide limit includes ambiguous",
+  },
+  {
+    id: "M-AMBIGUOUS-REFUND",
+    file: "src/signer/service.ts",
+    before: 'state: ambiguous ? "ambiguous" : "failed"',
+    after: 'state: "failed"',
+    test: "test/audit2-regressions.test.ts",
+    expected: "wallet-wide limit includes ambiguous",
+  },
+
+  {
     id: "M-DUPLICATE-HORIZON",
     file: "src/policy.ts",
     before: "now - Math.max(DAY_MS, duplicateSeconds * 1000)",
@@ -23,8 +64,8 @@ const mutations = [
   {
     id: "M-STATS-BOUNDARY",
     file: "src/store.ts",
-    before: "tx.since(now - DAY_MS).filter((r) => inRollingDay(r.createdAt, now))",
-    after: "tx.since(now - DAY_MS)",
+    before: "decisionRecords(tx, now - DAY_MS).filter((r) => inRollingDay(r.createdAt, now) || isOutstanding(r))",
+    after: "decisionRecords(tx, now - DAY_MS)",
     test: "test/specification/signer-contract.test.ts",
     expected: ["guard stats use the same strict rolling boundary", "does not present a stale budget"],
   },
@@ -80,7 +121,7 @@ const mutations = [
   {
     id: "M-PRUNE",
     file: "src/store-sqlite.ts",
-    before: " AND state NOT IN ('signed','disputed')",
+    before: " AND state NOT IN ('signed','disputed','signing','ambiguous')",
     after: "",
     test: "test/store-v2.test.ts",
     expected: "pruning before the next payment",
@@ -96,7 +137,8 @@ const mutations = [
   {
     id: "M-RESUME-ORDER",
     file: "src/signer/service.ts",
-    before: 'this.audit.append("resumed", { ...ctx });\n    this.store.setFlag("halted", undefined);',
+    before:
+      'const epoch = this.epoch();\n    this.audit.append("resumed", { ...ctx });\n    this.store.atomically(() => {\n      if (this.epoch() === epoch) this.store.setFlag("halted", undefined);\n    });',
     after: 'this.store.setFlag("halted", undefined);\n    this.audit.append("resumed", { ...ctx });',
     test: "test/operator-controls.test.ts",
     expected: "failed resume audit leaves signer halted",
@@ -134,6 +176,14 @@ try {
     const args = [join(root, "node_modules/vitest/vitest.mjs"), "run", m.test, "--reporter=json", "--outputFile", reportPath];
     const baseline = spawnSync(process.execPath, args, { cwd: workspace, encoding: "utf8", timeout: 60_000 });
     if (baseline.status !== 0) throw new Error(`${m.id}: clean test failed: ${baseline.stderr}\n${baseline.stdout}`);
+    const expected = Array.isArray(m.expected) ? m.expected : [m.expected];
+    const baselineReport = JSON.parse(readFileSync(reportPath, "utf8"));
+    const targetNames = baselineReport.testResults
+      .flatMap((r) => r.assertionResults)
+      .filter((r) => r.status === "passed" && expected.some((name) => r.fullName.includes(name)))
+      .map((r) => r.fullName);
+    if (!expected.every((name) => targetNames.some((fullName) => fullName.includes(name))))
+      throw new Error(`${m.id}: missing baseline assertion`);
     rmSync(reportPath, { force: true });
     writeFileSync(file, original.replace(m.before, m.after));
     let result;
@@ -145,8 +195,17 @@ try {
     if (!existsSync(reportPath) || result.status !== 1) throw new Error(`${m.id}: survived or invalid run (exit ${result.status})`);
     const report = JSON.parse(readFileSync(reportPath, "utf8"));
     const assertions = report.testResults.flatMap((r) => r.assertionResults);
-    const expected = Array.isArray(m.expected) ? m.expected : [m.expected];
-    const failed = expected.every((name) => assertions.some((r) => r.status === "failed" && r.fullName.includes(name)));
+    const failed = targetNames.every((name) =>
+      assertions.some(
+        (r) =>
+          r.status === "failed" &&
+          r.fullName === name &&
+          r.failureMessages.some(
+            (message) =>
+              /AssertionError|__VITEST_REJECTS__|__VITEST_RESOLVES__/.test(message) && !/Test timed out|Unhandled Rejection/.test(message),
+          ),
+      ),
+    );
     if (!failed) throw new Error(`${m.id}: not killed by the named assertion; check the report`);
     console.log(`${m.id}: KILLED (${m.expected})`);
     count++;

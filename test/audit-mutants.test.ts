@@ -238,14 +238,14 @@ describe("verification verdicts, exactly", () => {
     e.splice(2, 1);
     expect(AuditLog.verifyEntries(e)).toEqual({ ok: false, brokenAtLine: 3 });
   });
-  it("head: the right head is ok; a different hash, a too-high seq or seq 0 are all refused, with the line after the end", () => {
+  it("head: the right head is ok; a different hash, a too-high seq or wrong genesis hash are all refused, with the line after the end", () => {
     const e = build(4);
     expect(AuditLog.verifyEntries(e, { head: { seq: 4, hash: e[3]!.hash } })).toEqual({ ok: true });
     expect(AuditLog.verifyEntries(e, { head: { seq: 2, hash: e[1]!.hash } })).toEqual({ ok: true });
     for (const head of [
       { seq: 4, hash: "9".repeat(64) },
       { seq: 5, hash: e[3]!.hash },
-      { seq: 0, hash: "0".repeat(64) },
+      { seq: 0, hash: "9".repeat(64) },
     ]) {
       const r = AuditLog.verifyEntries(e, { head });
       expect(r).toMatchObject({ ok: false, brokenAtLine: 5 });
@@ -274,15 +274,15 @@ describe("verifyRotated, exactly", () => {
       .sort((a, b) => Number(a.split(".").pop()) - Number(b.split(".").pop()));
     return { dir, path, old, head: l.head };
   };
-  it("a plain log with no rotated siblings verifies, and so does a missing or empty active file next to rotated ones", () => {
+  it("a plain log verifies but a missing or empty active segment fails closed", () => {
     const path = join(tmp(), "a.jsonl");
     new AuditLog({ path }).append("e");
     expect(AuditLog.verifyRotated(path)).toEqual({ ok: true });
     const r = rotated();
     writeFileSync(r.path, "");
-    expect(AuditLog.verifyRotated(r.path)).toEqual({ ok: true });
+    expect(AuditLog.verifyRotated(r.path)).toMatchObject({ ok: false });
     rmSync(r.path);
-    expect(AuditLog.verifyRotated(r.path)).toEqual({ ok: true });
+    expect(AuditLog.verifyRotated(r.path)).toMatchObject({ ok: false });
   });
   it("a rotated file renamed to another number is named for an entry it does not end at", () => {
     const r = rotated();
@@ -305,13 +305,11 @@ describe("verifyRotated, exactly", () => {
     const v = AuditLog.verifyRotated(r.path);
     expect(v.ok === false && v.reason).toMatch(/does not continue the previous file/);
   });
-  it("a saved head newer than the log says the tail was cut off, naming both entries", () => {
+  it("a saved head newer than the log is rejected", () => {
     const r = rotated();
     const v = AuditLog.verifyRotated(r.path, { head: { seq: r.head.seq + 3, hash: "0".repeat(64) } });
     expect(v.ok).toBe(false);
-    expect(v.ok === false && v.reason).toBe(
-      `the log ends at entry ${r.head.seq} but entry ${r.head.seq + 3} was recorded: the tail was cut off`,
-    );
+    expect(v.ok === false && v.reason).toBe(`recorded audit head ${r.head.seq + 3} is missing or different`);
   });
   it("a keyed log is verified with the key and refused without it", () => {
     const dir = tmp();

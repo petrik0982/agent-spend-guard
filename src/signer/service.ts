@@ -1,10 +1,11 @@
+import { DefinitelyNotSignedError } from "../outcome.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { assertKeyMayServe, type KeyProtection, type SignerAccount } from "./key-source.js";
 import { AuditLog, type AuditOptions } from "../audit.js";
 import { formatAtomic } from "../money.js";
-import { assertKnownKeys, decisionHistoryStart, evaluate, resolvePolicy, type ResolvedPolicy } from "../policy.js";
-import { currentDailyRecords, MemoryStore, type SpendStore } from "../store.js";
+import { assertKnownKeys, decisionHistoryStart, evaluate, resolvePolicy, isOutstanding, type ResolvedPolicy } from "../policy.js";
+import { currentDailyRecords, decisionRecords, MemoryStore, type SpendStore } from "../store.js";
 import type { GuardPolicy, PaymentInput } from "../types.js";
 import { parseTransferAuthorization, SignerDenied } from "./typed-data.js";
 
@@ -61,6 +62,8 @@ export interface SignerOptions {
   /** Accept a plaintext key on a main network (small hot wallet). Written to the audit log. */
   acknowledgePlaintextKeyOnMainnet?: boolean;
   agents: Record<string, SignerAgent>;
+  /** Optional wallet-wide policy: enforced in the same transaction as each agent's policy. */
+  walletPolicy?: SignerPolicy;
   /** Can halt, resume and read stats. A list of up to 4 hashes allows rotation. */
   adminTokenSha256: string | string[];
   /** Can only halt (POST /v1/halt): safe to hand to a watchdog or a monitoring system, which can stop signing but never restart it. */
@@ -98,7 +101,7 @@ function hashList(v: string | string[] | undefined, what: string): string[] {
     throw new Error(`${what}: at most ${MAX_TOKENS_PER_ROLE} token hashes (rotation needs two); remove the old ones`);
   for (const h of list)
     if (typeof h !== "string" || !/^[0-9a-f]{64}$/.test(h)) throw new Error(`${what} must be a sha256 hex digest (or a list of them)`);
-  return list;
+  return [...list];
 }
 
 export class SignerService {
@@ -107,9 +110,20 @@ export class SignerService {
   private now: () => number;
   private policies = new Map<string, ResolvedPolicy>();
   private agentTokens = new Map<string, string[]>();
+  private walletPolicy?: ResolvedPolicy;
+  private walletFingerprint: string;
   private roleTokens: Record<AdminRole, string[]>;
 
   constructor(private opts: SignerOptions) {
+    this.opts = {
+      ...opts,
+      agents: { ...opts.agents },
+      account: { address: opts.account.address, signTypedData: opts.account.signTypedData.bind(opts.account) },
+    };
+    if (opts.keyProtection !== undefined && opts.keyProtection !== "plaintext" && opts.keyProtection !== "external")
+      throw new Error("invalid keyProtection");
+    if (opts.acknowledgePlaintextKeyOnMainnet !== undefined && typeof opts.acknowledgePlaintextKeyOnMainnet !== "boolean")
+      throw new Error("acknowledgePlaintextKeyOnMainnet must be true or false");
     this.store = opts.store ?? new MemoryStore();
     this.now = opts.now ?? Date.now;
     this.roleTokens = {
@@ -166,6 +180,33 @@ export class SignerService {
     if (plaintextOnMainnet.length > 0) {
       console.warn(`warning: a plaintext key serves ${plaintextOnMainnet.join(", ")}. Anyone who can read this host can take the balance.`);
     }
+    if (opts.walletPolicy) {
+      this.walletPolicy = resolvePolicy({
+        ...opts.walletPolicy,
+        requireHttps: false,
+        requireResourceHostMatch: false,
+        duplicateWindowSeconds: opts.walletPolicy.duplicateWindowSeconds ?? 0,
+      });
+      if (this.walletPolicy.allowedHosts || this.walletPolicy.blockedHosts || this.walletPolicy.approveNewPayees)
+        throw new Error("walletPolicy cannot enforce hosts or human approval");
+      for (const policy of this.policies.values())
+        for (const asset of policy.assets) {
+          const walletAsset = this.walletPolicy.assets.find((a) => a.network === asset.network && a.asset === asset.asset);
+          if (!walletAsset || walletAsset.decimals !== asset.decimals)
+            throw new Error("walletPolicy must cover every agent asset with matching decimals");
+        }
+    }
+    const scope = this.address.toLowerCase();
+    const policyFingerprint = (this.walletFingerprint = sha256Hex(JSON.stringify(this.walletPolicy ?? null)));
+    this.store.atomically(() => {
+      const bound = this.store.getFlag("signerWallet");
+      const fingerprint = this.store.getFlag("walletPolicyFingerprint");
+      if (bound !== undefined && bound !== scope) throw new Error("store belongs to a different signer wallet");
+      if (fingerprint !== undefined && fingerprint !== policyFingerprint && !(fingerprint === sha256Hex("null") && this.walletPolicy))
+        throw new Error("wallet policy changed: migrate the ledger offline");
+      this.store.setFlag("signerWallet", scope);
+      this.store.setFlag("walletPolicyFingerprint", policyFingerprint);
+    });
     const ao: AuditOptions = { now: this.now };
     if (opts.auditPath) ao.path = opts.auditPath;
     if (opts.onAuditEvent) ao.onEvent = opts.onAuditEvent;
@@ -181,6 +222,7 @@ export class SignerService {
       anyPayee,
       keyProtection: protection,
       plaintextOnMainnet,
+      walletCap: this.walletPolicy !== undefined,
     });
     if (anyPayee.length > 0) {
       console.warn(`warning: agent(s) ${anyPayee.join(", ")} may pay any recipient; only the budget limits a compromised agent.`);
@@ -212,6 +254,15 @@ export class SignerService {
     return this.adminRole(token) === "admin";
   }
 
+  private epoch(): string {
+    return this.store.getFlag("haltEpoch") ?? "0";
+  }
+  private latchHalt(reason: string) {
+    this.store.atomically(() => {
+      this.store.setFlag("haltEpoch", (BigInt(this.epoch()) + 1n).toString());
+      this.store.setFlag("halted", reason);
+    });
+  }
   haltedReason(): string | undefined {
     const f = this.store.getFlag("halted");
     if (f !== undefined) return f;
@@ -219,13 +270,16 @@ export class SignerService {
     return undefined;
   }
   halt(reason = "manual", ctx: RequestContext & { by?: AdminRole } = {}) {
-    this.store.setFlag("halted", reason);
+    this.latchHalt(reason);
     this.audit.append("halted", { reason, ...ctx });
   }
   resume(ctx: RequestContext & { by?: AdminRole } = {}) {
     // Do not reopen signing if the operator cannot record the resume.
+    const epoch = this.epoch();
     this.audit.append("resumed", { ...ctx });
-    this.store.setFlag("halted", undefined);
+    this.store.atomically(() => {
+      if (this.epoch() === epoch) this.store.setFlag("halted", undefined);
+    });
   }
 
   stats(agentId?: string) {
@@ -241,7 +295,13 @@ export class SignerService {
           agent: id,
           assets: (pol?.assets ?? []).map((a) => {
             const used = recs
-              .filter((r) => r.host === id && r.network === a.network && r.asset.toLowerCase() === a.asset && r.state === "signed")
+              .filter(
+                (r) =>
+                  r.host === id &&
+                  r.network === a.network &&
+                  r.asset.toLowerCase() === a.asset &&
+                  (r.state === "signed" || isOutstanding(r)),
+              )
               .reduce((s, r) => s + BigInt(r.amount), 0n);
             const budget = BigInt(a.dailyBudget);
             return {
@@ -301,10 +361,15 @@ export class SignerService {
     };
 
     const needsAll = pol.assets.some((a) => a.totalBudget !== undefined) || pol.approveNewPayees;
+    let epoch = "";
     const outcome = this.store.atomically((tx) => {
+      if (this.store.getFlag("walletPolicyFingerprint") !== this.walletFingerprint)
+        return { code: "HALTED", message: "wallet policy changed; restart with the registered policy" } as const;
+      const stopped = this.haltedReason();
+      if (stopped !== undefined) return { code: "HALTED", message: stopped } as const;
+      epoch = this.epoch();
       if (tx.get(p.nonce)) return { code: "NONCE_REUSED", message: "this nonce was already signed" } as const;
-      const mine = tx
-        .since(needsAll ? 0 : decisionHistoryStart(nowMs, pol.duplicateWindowSeconds))
+      const mine = decisionRecords(tx, needsAll ? 0 : decisionHistoryStart(nowMs, pol.duplicateWindowSeconds))
         .filter((r) => r.host === agentId)
         // A signature may be settled any time before validBefore and we cannot see the chain: count it for the whole window.
         // The signer sees no resource URL. Group equivalent requests by agent/asset/payee/amount,
@@ -314,11 +379,21 @@ export class SignerService {
       if (d.action === "deny") return { code: d.code, message: d.message } as const;
       if (d.action === "approve")
         return { code: "APPROVAL_REQUIRED", message: `${d.reason}; the signer has no approver, so the request is refused` } as const;
+      if (this.walletPolicy) {
+        const all = decisionRecords(tx, 0).map((r) => ({
+          ...r,
+          url: input.url,
+          ...(r.state === "signed" ? { expiresAt: Number.MAX_SAFE_INTEGER } : {}),
+        }));
+        const cap = evaluate(this.walletPolicy, input, { records: all, now: nowMs });
+        if (cap.action !== "allow")
+          return { code: "OVER_WALLET_BUDGET", message: cap.action === "deny" ? cap.message : cap.reason } as const;
+      }
       tx.insert({
         id: p.nonce,
         createdAt: nowMs,
         expiresAt: Number(p.validBefore) * 1000,
-        state: "signed",
+        state: "signing",
         network: p.network,
         asset: p.asset,
         amount: input.amount,
@@ -356,7 +431,7 @@ export class SignerService {
 
     // The audit callback, stop file or another process may have halted us during the write-ahead operation.
     const stoppedBeforeKey = this.haltedReason();
-    if (stoppedBeforeKey !== undefined) {
+    if (stoppedBeforeKey !== undefined || this.epoch() !== epoch) {
       this.store.atomically((tx) => tx.update(p.nonce, { state: "failed" }));
       throw new SignerDenied("HALTED", `signing is halted: ${stoppedBeforeKey}`);
     }
@@ -365,12 +440,13 @@ export class SignerService {
     try {
       signature = await this.opts.account.signTypedData(p.typedData);
     } catch (e) {
-      this.store.atomically((tx) => tx.update(p.nonce, { state: "failed" }));
+      const ambiguous = this.opts.keyProtection === "external" && !(e instanceof DefinitelyNotSignedError);
+      this.store.atomically((tx) => tx.update(p.nonce, { state: ambiguous ? "ambiguous" : "failed" }));
       try {
         this.audit.append("sign_error", {
           agent: agentId,
           nonce: p.nonce,
-          error: e instanceof Error ? e.message.slice(0, 200) : "unknown",
+          outcome: ambiguous ? "ambiguous" : "not_signed",
         });
       } catch {
         /* the denial below is what matters */
@@ -379,14 +455,16 @@ export class SignerService {
     }
     // The signature exists and is counted against the budget. Failing to log the confirmation must not discard it
     // (the caller would never learn what was signed), but nothing more is signed until a human has looked.
+    this.store.atomically((tx) => tx.update(p.nonce, { state: nowMs <= this.now() - 86_400_000 ? "ambiguous" : "signed" }));
     const stoppedDuringKey = this.haltedReason();
+    const stale = this.epoch() !== epoch || this.store.getFlag("walletPolicyFingerprint") !== this.walletFingerprint;
     let confirmationWritten = false;
     try {
       this.audit.append("signed", detail);
       confirmationWritten = true;
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
-      this.store.setFlag("halted", `audit log unwritable (${err.message.slice(0, 120)}); resume after fixing it`);
+      this.latchHalt(`audit log unwritable (${err.message.slice(0, 120)}); resume after fixing it`);
       try {
         (this.opts.onAuditFailure ?? ((x) => console.error(`signer: ${x.message}`)))(err);
       } catch {
@@ -397,7 +475,8 @@ export class SignerService {
     // Preserve the existing post-sign audit-failure contract: a failure in confirmation alone returns that signature
     // and halts subsequent requests. An independently observed halt, however, withholds the in-flight signature.
     const stopped = stoppedDuringKey ?? (confirmationWritten ? this.haltedReason() : undefined);
-    if (stopped !== undefined) throw new SignerDenied("HALTED", `signing is halted: ${stopped}`);
+    if (stopped !== undefined || stale || (confirmationWritten && this.epoch() !== epoch))
+      throw new SignerDenied("HALTED", `signing is halted: ${stopped ?? "stale signing epoch"}`);
     return signature;
   }
 }

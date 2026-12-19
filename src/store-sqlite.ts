@@ -1,6 +1,6 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { DAY_MS } from "./policy.js";
-import type { SpendStore, StoreTx } from "./store.js";
+import { mayUpdate, runStoreTransaction, type SpendStore, type StoreTx } from "./store.js";
 import type { SpendRecord } from "./types.js";
 
 /*
@@ -16,7 +16,7 @@ import type { SpendRecord } from "./types.js";
  *   0  no version recorded: an empty file, or one made before versions existed (same layout as 1)
  *   1  tables `spends` and `flags`
  */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const MIN_PRUNE_AGE_MS = 2 * DAY_MS;
 
@@ -28,6 +28,7 @@ export class SqliteStore implements SpendStore {
     update: StatementSync;
     get: StatementSync;
     since: StatementSync;
+    outstanding: StatementSync;
     flagGet: StatementSync;
     flagSet: StatementSync;
     flagDel: StatementSync;
@@ -124,6 +125,11 @@ export class SqliteStore implements SpendStore {
         for (const e of sums.values())
           this.db.prepare("INSERT OR REPLACE INTO totals(network, asset, amount) VALUES (?,?,?)").run(e.network, e.asset, e.sum.toString());
       }
+      if (v < 3) {
+        // Old versions expired reservations without knowing whether a key operation had completed.
+        // Preserve possible exposure on upgrade; older binaries do not understand the new states.
+        this.db.exec("UPDATE spends SET state='ambiguous' WHERE state='reserved'");
+      }
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       this.db.exec("COMMIT");
     } catch (e) {
@@ -147,6 +153,7 @@ export class SqliteStore implements SpendStore {
       payeeAdd: p("INSERT OR IGNORE INTO payees(pay_to) VALUES (?)"),
       payeeGet: p("SELECT 1 AS x FROM payees WHERE pay_to=?"),
       get: p("SELECT * FROM spends WHERE id=?"),
+      outstanding: p("SELECT * FROM spends WHERE state IN ('signing','ambiguous')"),
       since: p("SELECT * FROM spends WHERE created_at>=? ORDER BY created_at"),
       flagGet: p("SELECT value FROM flags WHERE key=?"),
       flagSet: p("INSERT INTO flags(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"),
@@ -170,8 +177,12 @@ export class SqliteStore implements SpendStore {
     const cutoff = now - olderThanMs;
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      if (this.getFlag("signerWallet") !== undefined) {
+        this.db.exec("COMMIT");
+        return 0;
+      }
       const r = this.db
-        .prepare("DELETE FROM spends WHERE created_at < ? AND expires_at < ? AND state NOT IN ('signed','disputed')")
+        .prepare("DELETE FROM spends WHERE created_at < ? AND expires_at < ? AND state NOT IN ('signed','disputed','signing','ambiguous')")
         .run(cutoff, cutoff);
       this.db.exec("COMMIT");
       return Number(r.changes);
@@ -233,7 +244,7 @@ export class SqliteStore implements SpendStore {
       },
       update: (id, p) => {
         const cur = tx.get(id);
-        if (!cur) return;
+        if (!cur || !mayUpdate(cur, p)) return;
         const n = { ...cur, ...p };
         this.q.update.run(n.state, n.txHash ?? null, n.amount, n.expiresAt, n.nonce ?? null, n.payer ?? null, n.validUntil ?? null, id);
         if (cur.state !== "settled" && n.state === "settled") settle(n);
@@ -265,11 +276,12 @@ export class SqliteStore implements SpendStore {
         const r = this.q.get.get(id);
         return r ? this.row(r) : undefined;
       },
+      outstanding: () => this.q.outstanding.all().map((r) => this.row(r)),
       since: (ms) => this.q.since.all(ms).map((r) => this.row(r)),
     };
     db.exec("BEGIN IMMEDIATE");
     try {
-      const out = fn(tx);
+      const out = runStoreTransaction(fn, tx);
       db.exec("COMMIT");
       return out;
     } catch (e) {

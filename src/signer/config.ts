@@ -1,5 +1,5 @@
 import { assertKnownKeys } from "../policy.js";
-import type { SignerAgent } from "./service.js";
+import type { SignerAgent, SignerPolicy } from "./service.js";
 
 /** The shape of signer.config.json after validation. */
 export interface SignerConfig {
@@ -20,6 +20,7 @@ export interface SignerConfig {
   haltTokenSha256?: string | string[];
   statsTokenSha256?: string | string[];
   agents: Record<string, SignerAgent>;
+  walletPolicy?: SignerPolicy;
 }
 
 export interface ServeFlags {
@@ -43,6 +44,7 @@ const TOP_KEYS = [
   "haltTokenSha256",
   "statsTokenSha256",
   "agents",
+  "walletPolicy",
 ] as const;
 const LISTEN_KEYS = ["host", "port"] as const;
 const TLS_KEYS = ["certFile", "keyFile", "clientCaFile"] as const;
@@ -136,6 +138,11 @@ export function parseSignerConfig(raw: unknown, flags: ServeFlags): SignerConfig
     throw new Error("config.acknowledgePlaintextKeyOnMainnet must be true or false");
 
   const out: SignerConfig = { listen: { host, port }, adminTokenSha256, agents: c.agents as Record<string, SignerAgent> };
+  if (c.walletPolicy !== undefined) {
+    if (!c.walletPolicy || typeof c.walletPolicy !== "object" || Array.isArray(c.walletPolicy))
+      throw new Error("config.walletPolicy must be an object");
+    out.walletPolicy = c.walletPolicy as SignerPolicy;
+  }
   if (haltTokenSha256 !== undefined) out.haltTokenSha256 = haltTokenSha256;
   if (statsTokenSha256 !== undefined) out.statsTokenSha256 = statsTokenSha256;
   const keyFile = str("keyFile"),

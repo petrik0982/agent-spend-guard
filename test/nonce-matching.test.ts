@@ -1,3 +1,4 @@
+import { DefinitelyNotSignedError } from "../src/outcome.js";
 /**
  * Responses are matched to reservations by the authorization nonce, not by arrival order (audit W4), and a validity that
  * would make a reservation expire at birth is refused (audit W3).
@@ -59,7 +60,11 @@ function setup() {
   const response = (nonce: string, settle: unknown) =>
     h.response!({ paymentPayload: payload(nonce), requirements: reqs(), settleResponse: settle } as never);
   const fail = () =>
-    h.failure!({ paymentRequired: { resource: { url: URL_ } }, selectedRequirements: reqs(), error: new Error("sign failed") } as never);
+    h.failure!({
+      paymentRequired: { resource: { url: URL_ } },
+      selectedRequirements: reqs(),
+      error: new DefinitelyNotSignedError("sign failed"),
+    } as never);
   const rows = (): SpendRecord[] =>
     store.atomically((tx) => tx.since(0)).sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
   return { guard, before, signed, response, rows, fail };
@@ -125,7 +130,7 @@ describe("responses are matched by nonce", () => {
         .rows()
         .map((r) => r.state)
         .sort(),
-    ).toEqual(["reserved", "signed"]);
+    ).toEqual(["signed", "signing"]);
     await s.response(N1, ok("0xgood"));
     expect(s.rows().find((r) => r.nonce === N1)?.txHash).toBe("0xgood");
   });
@@ -141,7 +146,7 @@ describe("responses are matched by nonce", () => {
         .rows()
         .map((r) => r.state)
         .sort(),
-    ).toEqual(["reserved", "signed"]);
+    ).toEqual(["signed", "signing"]);
   });
 
   it("a write-ahead failure removes only its own reservation from the queue", async () => {
@@ -184,7 +189,7 @@ describe("a failure before signing frees the unsigned reservation, never a signe
       store()
         .map((r) => r.state)
         .sort(),
-    ).toEqual(["reserved", "signed"]); // same millisecond: order is not defined
+    ).toEqual(["signed", "signing"]); // same millisecond: order is not defined
     await s.fail();
     expect(
       store()

@@ -1,3 +1,4 @@
+import { DefinitelyNotSignedError } from "../src/outcome.js";
 /**
  * Property and model tests: an attacker we have not met, doing things we have not thought of.
  *
@@ -100,7 +101,7 @@ function rig(
       h.failure!({
         paymentRequired: { resource: { url: URL_ } },
         selectedRequirements: reqsFor(amount),
-        error: new Error("sign failed"),
+        error: new DefinitelyNotSignedError("sign failed"),
       } as never),
   };
 }

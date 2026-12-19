@@ -1,3 +1,4 @@
+import { DefinitelyNotSignedError } from "../src/outcome.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { PaymentRequirements, SchemeNetworkClient } from "@x402/core/types";
 
@@ -19,7 +20,7 @@ export class MockExactScheme implements SchemeNetworkClient {
   async createPaymentPayload(x402Version: number, req: PaymentRequirements) {
     if (this.failNext > 0) {
       this.failNext--;
-      throw new Error("mock signer unavailable");
+      throw new DefinitelyNotSignedError("mock signer unavailable");
     }
     this.signed.push(req);
     // `authorization.nonce` is where the real EIP-3009 payload carries its unique nonce; the guard matches responses by it.

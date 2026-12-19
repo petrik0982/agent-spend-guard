@@ -105,7 +105,7 @@ describe("reconcile", () => {
   });
 
   it("UNUSED is not believed while the signature can still be submitted, nor inside the grace period", async () => {
-    const s = setup(answers("unused"), 300);
+    const s = setup(answers("finalized-unused"), 300);
     await s.spend(); // valid 60 s
     s.advance(30);
     expect((await s.guard.reconcile()).unknown).toBe(1);
@@ -119,7 +119,7 @@ describe("reconcile", () => {
   });
 
   it("released budget can be spent again; unreleased cannot (budget 2, price 1)", async () => {
-    const s = setup(answers("unused"), 0);
+    const s = setup(answers("finalized-unused"), 0);
     await s.spend(N1);
     await s.spend("0x" + "22".repeat(32));
     expect((await s.tryPay())?.abort).toBe(true); // 2 of 2 used
@@ -130,6 +130,7 @@ describe("reconcile", () => {
 
   it.each([
     ["unknown", answers("unknown")],
+    ["latest-block unused", answers("unused")],
     ["a throwing verifier", { authorizationState: async () => Promise.reject(new Error("rpc down")) }],
     [
       "a verifier that throws synchronously",
@@ -150,7 +151,7 @@ describe("reconcile", () => {
   it("a receipt that arrives during the chain call wins; reconcile does not overwrite it", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const v: ChainVerifier = { authorizationState: async () => (await gate, "unused" as const) };
+    const v: ChainVerifier = { authorizationState: async () => (await gate, "finalized-unused" as const) };
     const s = setup(v, 0);
     await s.spend();
     s.advance(120);
@@ -163,13 +164,13 @@ describe("reconcile", () => {
   });
 
   it("records without nonce or payer (a scheme that has none) are left alone", async () => {
-    const s = setup(answers("unused"), 0);
+    const s = setup(answers("finalized-unused"), 0);
     await s.tryPay();
     expect(await s.guard.reconcile()).toEqual({ settled: 0, released: 0, unknown: 0 });
   });
 
   it("never moves a record twice: a late receipt after release finds nothing to settle", async () => {
-    const s = setup(answers("unused"), 0);
+    const s = setup(answers("finalized-unused"), 0);
     await s.spend();
     s.advance(120);
     await s.guard.reconcile();
@@ -208,7 +209,7 @@ describe("signatures nobody resolved", () => {
   });
 
   it("only signed and disputed records are presumed; failed ones stay failed", async () => {
-    const s = setup(answers("unused"), 0);
+    const s = setup(answers("finalized-unused"), 0);
     await s.spend();
     s.advance(120);
     await s.guard.reconcile(); // -> failed

@@ -1,3 +1,4 @@
+import { DefinitelyNotSignedError } from "../src/outcome.js";
 /**
  * Mutation round for src/guard.ts (Stryker, 2026-12-19: 66.9 %, 191 surviving mutants). The redirect rules are in
  * guard-redirects.test.ts. This file pins the rest by behaviour: the numbers `stats()` reports, what `halt()` and the guard's
@@ -74,7 +75,11 @@ function rig(
   const respond = (settle: unknown, r = reqs(), auth: Record<string, unknown> | undefined = { nonce: N1 }, error?: Error) =>
     h.response!({ paymentPayload: payload(r.amount, auth, r), requirements: r, settleResponse: settle, error } as never);
   const failed = (r = reqs(), message = "sign failed") =>
-    h.failure!({ paymentRequired: { resource: { url: URL_ } }, selectedRequirements: r, error: new Error(message) } as never);
+    h.failure!({
+      paymentRequired: { resource: { url: URL_ } },
+      selectedRequirements: r,
+      error: new DefinitelyNotSignedError(message),
+    } as never);
   const rows = (): SpendRecord[] => store.atomically((tx) => tx.since(0));
   const events = (name: string) => guard.audit.entries.filter((e) => e.event === name);
   return { guard, store, before, signed, respond, failed, rows, events, advance: (ms: number) => void (now += ms), now: () => now };
@@ -225,16 +230,18 @@ describe("a reservation and its lifetime", () => {
   it("lives for the authorization validity plus 60 s of grace, and the record says so", async () => {
     const r = rig();
     await r.before();
-    expect(r.rows()[0]).toMatchObject({ state: "reserved", expiresAt: T0 + 60_000 + 60_000, createdAt: T0 });
+    expect(r.rows()[0]).toMatchObject({ state: "signing", expiresAt: T0 + 60_000 + 60_000, createdAt: T0 });
   });
-  it("a reservation that was never signed stops counting exactly when it expires, not before", async () => {
+  it("an unfinished signing operation keeps counting across expiry and a rolling day", async () => {
     const r = rig({ daily: usdc("1") });
     await r.before(reqs(usdc("1")));
     expect((await r.before(reqs(usdc("1"))))?.abort).toBe(true);
     r.advance(120_000 - 1);
     expect((await r.before(reqs(usdc("1"))))?.abort).toBe(true);
     r.advance(1);
-    expect(await r.before(reqs(usdc("1")))).toBeUndefined();
+    expect((await r.before(reqs(usdc("1"))))?.abort).toBe(true);
+    r.advance(86_400_000);
+    expect((await r.before(reqs(usdc("1"))))?.abort).toBe(true);
   });
   it("the audit record of the reservation is written before anything is signed", async () => {
     const r = rig();
@@ -269,7 +276,7 @@ describe("the approval race: what is true at the moment of signing decides, not 
     const out = await big;
     expect(out?.abort).toBe(true);
     expect(out?.reason).toContain("OVER_DAILY_BUDGET");
-    expect(r.rows().filter((x) => x.state === "reserved")).toHaveLength(1);
+    expect(r.rows().filter((x) => x.state === "signing")).toHaveLength(1);
   });
   it("a human who says yes with the budget intact lets it through; a human who says no does not", async () => {
     const yes = rig({ assetOver: { approvalAbove: usdc("0.5") }, approver: () => true });
@@ -432,7 +439,7 @@ describe("reconcile asks the chain only about records that can be found again", 
     await r.before();
     await r.signed();
     await r.guard.reconcile();
-    expect(s.asked).toEqual([{ network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, payer: PAYER, nonce: N1 }]);
+    expect(s.asked).toEqual([{ network: BASE_SEPOLIA, asset: USDC_BASE_SEPOLIA, payer: PAYER, nonce: N1, notBefore: T0 + 360_000 }]);
   });
   it.each([
     ["no payer", { nonce: N1, validBefore: "9999999999" }],
@@ -497,7 +504,7 @@ describe("reconcile asks the chain only about records that can be found again", 
     await r.guard.reconcile();
     expect(r.events("payment_settled_on_chain")[0]!.data).toMatchObject({ id: r.rows()[0]!.id, nonce: N1 });
     expect(r.events("payment_released_unused")).toHaveLength(0);
-    const u = rig({ verifier: { authorizationState: () => Promise.resolve("unused" as const) } });
+    const u = rig({ verifier: { authorizationState: () => Promise.resolve("finalized-unused" as const) } });
     await u.before();
     await u.signed();
     u.advance(600_000);

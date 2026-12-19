@@ -118,6 +118,7 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
     if (list !== undefined && !Array.isArray(list)) throw new Error(`policy.${key} must be a list`);
     if (list && !list.every((item) => typeof item === "string")) throw new Error(`policy.${key} must contain strings`);
   }
+  const assetIds = new Set<string>();
   for (const a of p.assets) {
     assertKnownKeys(a, ASSET_KEYS, `policy asset ${a.symbol ?? "?"}`);
     for (const k of ["maxPerPayment", "dailyBudget"] as const) {
@@ -136,6 +137,9 @@ export function resolvePolicy(p: GuardPolicy): ResolvedPolicy {
       );
     if (typeof a.asset !== "string" || !EVM_ADDRESS.test(a.asset))
       throw new Error(`policy asset ${a.symbol}: asset must be a 0x address of 40 hex digits`);
+    const assetId = `${a.network}|${a.asset.toLowerCase()}`;
+    if (assetIds.has(assetId)) throw new Error(`duplicate policy asset ${assetId}`);
+    assetIds.add(assetId);
     if (!Number.isInteger(a.decimals) || a.decimals < 0 || a.decimals > 36) throw new Error(`policy asset ${a.symbol}: bad decimals`);
     if (a.usdPegged !== undefined && typeof a.usdPegged !== "boolean")
       throw new Error(`policy asset ${a.symbol}: usdPegged must be true or false`);
@@ -227,8 +231,9 @@ const isLocalHost = (raw: string) => {
   return h === "localhost" || h === "127.0.0.1" || h === "::1";
 };
 
+export const isOutstanding = (r: SpendRecord): boolean => r.state === "signing" || r.state === "ambiguous";
 export function recordCounts(r: SpendRecord, now: number): boolean {
-  if (r.state === "settled") return true;
+  if (r.state === "settled" || isOutstanding(r)) return true;
   if (r.state === "reserved" || r.state === "signed" || r.state === "disputed") return now < r.expiresAt;
   return false;
 }
@@ -283,18 +288,12 @@ export interface HistoryView {
   };
 }
 
-/** Full decision: stateless checks, then URL/host rules, budgets, rate, duplicates, then approval need. */
-export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: HistoryView): Decision {
-  const stateless = evaluateStateless(policy, input);
-  if (stateless.action !== "allow") return stateless;
-  const rule = findAssetRule(policy, input.network, input.asset) as AssetRule;
-  const amount = BigInt(input.amount);
-  const now = hist.now;
-
+/** The same URL policy is used for admission and for protecting paid HTTP retries. */
+export function evaluateDestination(policy: ResolvedPolicy, url: string, requestUrl?: string): Decision {
   // --- URL and host rules -------------------------------------------------
   const needsHost = !!(policy.allowedHosts || policy.blockedHosts || policy.requireResourceHostMatch);
-  const claimed = parseHttpUrl(input.url);
-  const requested = input.requestUrl ? parseHttpUrl(input.requestUrl) : null;
+  const claimed = parseHttpUrl(url);
+  const requested = requestUrl ? parseHttpUrl(requestUrl) : null;
   if (needsHost && !requested) {
     return deny("REQUEST_CONTEXT_MISSING", "the requested URL is unknown; call the API through guard.fetch()");
   }
@@ -313,10 +312,24 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
     return deny("RESOURCE_HOST_MISMATCH", `server asked for payment on behalf of ${claimed.hostname}, but ${host} was requested`);
   }
 
+  return { action: "allow" };
+}
+
+/** Full decision: stateless checks, then URL/host rules, budgets, rate, duplicates, then approval need. */
+export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: HistoryView): Decision {
+  const stateless = evaluateStateless(policy, input);
+  if (stateless.action !== "allow") return stateless;
+  const rule = findAssetRule(policy, input.network, input.asset) as AssetRule;
+  const amount = BigInt(input.amount);
+  const now = hist.now;
+
+  const destination = evaluateDestination(policy, input.url, input.requestUrl);
+  if (destination.action !== "allow") return destination;
+
   // --- budgets --------------------------------------------------------------
   const sameAsset = hist.records.filter((r) => r.network === input.network && r.asset.toLowerCase() === rule.asset && recordCounts(r, now));
   const amt = (r: SpendRecord) => BigInt(r.amount);
-  const daily = sameAsset.filter((r) => inRollingDay(r.createdAt, now)).reduce((s, r) => s + amt(r), 0n);
+  const daily = sameAsset.filter((r) => inRollingDay(r.createdAt, now) || isOutstanding(r)).reduce((s, r) => s + amt(r), 0n);
   const dailyBudget = parseAtomic(rule.dailyBudget) as bigint;
   if (daily + amount > dailyBudget) {
     return deny(
@@ -327,7 +340,7 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
   if (policy.globalDailyBudgetUsd !== undefined) {
     // One ceiling over every asset. Records of an asset that is no longer in the policy cannot be priced and are left out.
     const spentUsd = hist.records
-      .filter((r) => inRollingDay(r.createdAt, now) && recordCounts(r, now))
+      .filter((r) => (inRollingDay(r.createdAt, now) || isOutstanding(r)) && recordCounts(r, now))
       .reduce((s, r) => {
         const rr = findAssetRule(policy, r.network, r.asset);
         return rr ? s + toUsdMicro(amt(r), rr.decimals) : s;
@@ -362,7 +375,7 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
       (r) =>
         r.state !== "failed" &&
         r.createdAt > now - w &&
-        r.url === (requested?.href ?? input.url) &&
+        r.url === (input.requestUrl ? (parseHttpUrl(input.requestUrl)?.href ?? input.url) : input.url) &&
         r.payTo.toLowerCase() === input.payTo.toLowerCase() &&
         r.amount === input.amount &&
         r.asset.toLowerCase() === rule.asset &&

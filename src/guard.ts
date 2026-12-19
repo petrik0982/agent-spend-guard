@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { DefinitelyNotSignedError } from "./outcome.js";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { x402Client } from "@x402/core/client";
@@ -11,6 +12,7 @@ import {
   decisionHistoryStart,
   evaluate,
   evaluateStateless,
+  evaluateDestination,
   findAssetRule,
   normalizeHost,
   parseHttpUrl,
@@ -18,7 +20,7 @@ import {
   resolvePolicy,
   type ResolvedPolicy,
 } from "./policy.js";
-import { currentDailyRecords, MemoryStore, type SpendStore } from "./store.js";
+import { currentDailyRecords, decisionRecords, MemoryStore, type SpendStore } from "./store.js";
 import type { ApprovalRequest, Decision, GuardPolicy, PaymentInput, SpendRecord } from "./types.js";
 
 /** Extra seconds an unconfirmed authorization keeps counting after its stated validity (clock skew, slow facilitators). */
@@ -65,6 +67,7 @@ interface FetchContext {
   requestUrl: string;
   /** URL of the response that carried the 402, after redirects. */
   finalUrl?: string;
+  evaluatedOrigins?: Set<string>;
 }
 
 export class SpendGuard {
@@ -73,6 +76,15 @@ export class SpendGuard {
   private store: SpendStore;
   private now: () => number;
   private als = new AsyncLocalStorage<FetchContext>();
+  private attempts = new AsyncLocalStorage<{
+    id?: string;
+    epoch?: string;
+    key?: string;
+    requirements?: string;
+    payloadHash?: string;
+    auditFailure?: boolean;
+  }>();
+  private attached = new WeakSet<x402Client>();
   /** Reservations whose outcome has not arrived yet, per payment key. `expiresAt` is when the record stops counting. */
   private pending = new Map<string, Array<{ id: string; expiresAt: number; nonce?: string }>>();
   /** Authorization nonce -> record id, set once a signature exists. Responses are matched by it, not by arrival order. */
@@ -80,6 +92,10 @@ export class SpendGuard {
   private signedIds = new Set<string>();
 
   constructor(private opts: GuardOptions) {
+    this.opts = { ...opts };
+    for (const key of ["allowAnyHost", "allowAnyPayee"] as const) {
+      if (opts[key] !== undefined && typeof opts[key] !== "boolean") throw new Error(`${key} must be true or false`);
+    }
     this.policy = resolvePolicy(opts.policy);
     if (!this.policy.allowedHosts?.length && !opts.allowAnyHost) {
       throw new Error(
@@ -115,6 +131,34 @@ export class SpendGuard {
 
   /** Register the guard on an official x402 client. Call once per client. */
   attach(client: x402Client): this {
+    if (this.attached.has(client)) throw new Error("guard is already attached to this client");
+    this.attached.add(client);
+    // The published SDK copies hook contexts and can abort before its failure hooks. Keep an identity
+    // around the entire public call, including concurrent calls with the very same requirements object.
+    if (typeof client.createPaymentPayload === "function") {
+      const create = client.createPaymentPayload.bind(client);
+      client.createPaymentPayload = (required) =>
+        this.attempts.run({}, async () => {
+          try {
+            const payload = await create(required);
+            const attempt = this.attempts.getStore();
+            if (!attempt?.id || !this.signedIds.has(attempt.id) || attempt.payloadHash !== this.payloadHash(payload))
+              throw new Error("payment has no matching recorded signature");
+            if (this.epoch() !== attempt.epoch || (!attempt.auditFailure && this.haltedReason() !== undefined))
+              throw new Error("Payment blocked by spend guard [HALTED]: stale signing attempt");
+            return payload;
+          } catch (error) {
+            const attempt = this.attempts.getStore();
+            if (attempt?.id) {
+              this.store.atomically((tx) => {
+                if (tx.get(attempt.id!)?.state === "signing") tx.update(attempt.id!, { state: "ambiguous" });
+              });
+              this.forget(attempt.id);
+            }
+            throw error;
+          }
+        });
+    }
     client.registerPolicy((_v, reqs) => {
       const kept = reqs.filter(
         (r) =>
@@ -135,11 +179,15 @@ export class SpendGuard {
     // into a rejection, which is how the SDK expects a failing hook to behave.
     /* eslint-disable @typescript-eslint/require-await */
     client.onBeforePaymentCreation(async (ctx) => this.beforePayment(ctx.paymentRequired.resource.url, ctx.selectedRequirements));
-    client.onAfterPaymentCreation(async (ctx) =>
-      this.afterSigned(ctx.paymentRequired.resource.url, ctx.selectedRequirements, ctx.paymentPayload),
-    );
+    client.onAfterPaymentCreation(async (ctx) => {
+      const attempt = this.attempts.getStore();
+      if (attempt && attempt.requirements !== this.payloadHash(ctx.selectedRequirements))
+        throw new Error("payment requirements changed after reservation");
+      this.afterSigned(ctx.paymentRequired.resource.url, ctx.selectedRequirements, ctx.paymentPayload);
+      if (attempt) attempt.payloadHash = this.payloadHash(ctx.paymentPayload);
+    });
     client.onPaymentCreationFailure(async (ctx) => {
-      this.release(ctx.paymentRequired.resource.url, ctx.selectedRequirements, ctx.error.message);
+      this.release(ctx.paymentRequired.resource.url, ctx.selectedRequirements, ctx.error);
     });
     client.onPaymentResponse(async (ctx) => {
       const url = ctx.paymentPayload.resource?.url ?? ctx.paymentRequired?.resource.url ?? "";
@@ -181,8 +229,15 @@ export class SpendGuard {
    * At most 5 hops. The signature is already spent as far as the budget is concerned either way.
    */
   private async followPaidRedirects(base: typeof globalThis.fetch, first: Request, ctx: FetchContext | undefined): Promise<Response> {
-    const trusted = new Set<string>([new URL(first.url).origin]);
-    if (ctx?.finalUrl) trusted.add(new URL(ctx.finalUrl).origin);
+    const trusted =
+      ctx?.evaluatedOrigins ??
+      new Set(
+        [ctx?.requestUrl, ctx?.finalUrl]
+          .filter((url): url is string => Boolean(url))
+          .filter((url) => evaluateDestination(this.policy, url, url).action === "allow")
+          .map((url) => new URL(url).origin),
+      );
+    if (!trusted.has(new URL(first.url).origin)) throw new Error("paid request origin was not evaluated by the guard");
     let current = first;
     for (let hop = 0; ; hop++) {
       const spare = current.clone(); // the body of a 307/308 has to be sent again
@@ -207,13 +262,22 @@ export class SpendGuard {
   // ------------------------------------------------------------------ controls
 
   halt(reason = "manual"): void {
-    this.store.setFlag("halted", reason);
+    this.store.atomically(() => {
+      this.store.setFlag("haltEpoch", (BigInt(this.epoch()) + 1n).toString());
+      this.store.setFlag("halted", reason);
+    });
     this.audit.append("halted", { reason });
   }
   resume(): void {
     // Do not reopen spending if the operator cannot record the resume.
+    const epoch = this.epoch();
     this.audit.append("resumed");
-    this.store.setFlag("halted", undefined);
+    this.store.atomically(() => {
+      if (this.epoch() === epoch) this.store.setFlag("halted", undefined);
+    });
+  }
+  private epoch(): string {
+    return this.store.getFlag("haltEpoch") ?? "0";
   }
   haltedReason(): string | undefined {
     const f = this.store.getFlag("halted");
@@ -243,6 +307,10 @@ export class SpendGuard {
   }
 
   // --------------------------------------------------------------------- hooks
+
+  private payloadHash(value: unknown) {
+    return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  }
 
   private key(url: string, r: { network: string; asset: string; amount: string; payTo: string }) {
     return `${url}|${r.network}|${r.asset.toLowerCase()}|${r.amount}|${r.payTo.toLowerCase()}`;
@@ -278,7 +346,7 @@ export class SpendGuard {
     return this.store.atomically((tx) => {
       tx.presumeSpent(now - DAY_MS);
       const d = evaluate(this.policy, input, {
-        records: tx.since(decisionHistoryStart(now, this.policy.duplicateWindowSeconds)),
+        records: decisionRecords(tx, decisionHistoryStart(now, this.policy.duplicateWindowSeconds)),
         now,
         lifetime: tx,
       });
@@ -346,10 +414,11 @@ export class SpendGuard {
     // Reserve under the same atomic section that re-checks the budget, so parallel requests cannot overspend together.
     const now = this.now();
     const id = randomUUID();
+    const epoch = this.epoch();
     const reserved = this.store.atomically((tx) => {
       tx.presumeSpent(now - DAY_MS);
       const d = evaluate(this.policy, input, {
-        records: tx.since(decisionHistoryStart(now, this.policy.duplicateWindowSeconds)),
+        records: decisionRecords(tx, decisionHistoryStart(now, this.policy.duplicateWindowSeconds)),
         now,
         lifetime: tx,
       });
@@ -359,7 +428,7 @@ export class SpendGuard {
         id,
         createdAt: now,
         expiresAt: now + r.maxTimeoutSeconds * 1000 + EXPIRY_GRACE_MS,
-        state: "reserved",
+        state: "signing",
         network: r.network,
         asset: r.asset,
         amount: r.amount,
@@ -375,15 +444,31 @@ export class SpendGuard {
       this.tryAudit("payment_denied", { ...view, code: reserved.code, message: reserved.message });
       return { abort: true, reason: `Payment blocked by spend guard [${reserved.code}]: ${forDisplay(reserved.message, 300)}` };
     }
+    const ctx = this.als.getStore();
+    if (ctx) {
+      const actual = parseHttpUrl(input.requestUrl ?? url);
+      if (actual) ctx.evaluatedOrigins = new Set([actual.origin]);
+      const initial = parseHttpUrl(ctx.requestUrl);
+      if (initial && evaluateDestination(this.policy, initial.href, initial.href).action === "allow") {
+        ctx.evaluatedOrigins?.add(initial.origin);
+      }
+    }
     const k = this.key(url, r);
+    const attempt = this.attempts.getStore();
+    if (attempt) Object.assign(attempt, { id, epoch, key: k, requirements: this.payloadHash(r) });
     this.sweepPending(now);
-    this.pending.set(k, [...(this.pending.get(k) ?? []), { id, expiresAt: now + r.maxTimeoutSeconds * 1000 + EXPIRY_GRACE_MS }]);
+    this.pending.set(k, [...(this.pending.get(k) ?? []), { id, expiresAt: Number.MAX_SAFE_INTEGER }]);
     // Write-ahead rule: no signature without a record that it was about to be made. If the record cannot be
     // written, give the reservation back (nothing is signed yet) and refuse.
     if (!this.tryAudit("payment_reserved", { id, ...view })) {
       this.forget(id);
       this.store.atomically((tx) => tx.update(id, { state: "failed" }));
       return this.auditUnavailable();
+    }
+    if (this.haltedReason() !== undefined || this.epoch() !== epoch) {
+      this.forget(id);
+      this.store.atomically((tx) => tx.update(id, { state: "failed" }));
+      return { abort: true, reason: "Payment blocked by spend guard [HALTED]: stopped before signing" };
     }
   }
 
@@ -413,6 +498,8 @@ export class SpendGuard {
       this.audit.append(event, data);
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
+      const attempt = this.attempts.getStore();
+      if (attempt) attempt.auditFailure = true;
       this.store.setFlag("halted", `audit log unwritable (${err.message.slice(0, 120)}); resume() after fixing it`);
       try {
         (this.opts.onAuditFailure ?? ((x) => console.error(`spend-guard: ${x.message}`)))(err);
@@ -457,17 +544,26 @@ export class SpendGuard {
     if (!v) return out;
     const graceMs = (this.opts.reconcileGraceSeconds ?? 300) * 1000;
     const open = this.store
-      .atomically((tx) => tx.since(this.now() - DAY_MS))
-      .filter((r) => (r.state === "signed" || r.state === "disputed") && r.nonce && r.payer && r.validUntil !== undefined);
+      .atomically((tx) => decisionRecords(tx, this.now() - DAY_MS))
+      .filter(
+        (r) =>
+          (r.state === "signed" || r.state === "disputed" || r.state === "ambiguous") && r.nonce && r.payer && r.validUntil !== undefined,
+      );
     for (const r of open) {
       let status: Awaited<ReturnType<ChainVerifier["authorizationState"]>>;
       try {
-        status = await v.authorizationState({ network: r.network, asset: r.asset, payer: r.payer!, nonce: r.nonce! });
+        status = await v.authorizationState({
+          network: r.network,
+          asset: r.asset,
+          payer: r.payer!,
+          nonce: r.nonce!,
+          notBefore: r.validUntil! + graceMs,
+        });
       } catch {
         status = "unknown";
       }
       // "unused" is only believed once nobody can submit the authorization any more
-      const believable = status === "used" || (status === "unused" && this.now() > r.validUntil! + graceMs);
+      const believable = status === "used" || (status === "finalized-unused" && this.now() > r.validUntil! + graceMs);
       if (!believable) {
         out.unknown++;
         continue;
@@ -476,7 +572,7 @@ export class SpendGuard {
       // the state may have changed while we were waiting for the chain (a receipt arrived): only move records still open
       const moved = this.store.atomically((tx) => {
         const cur = tx.get(r.id);
-        if (!cur || (cur.state !== "signed" && cur.state !== "disputed")) return false;
+        if (!cur || (cur.state !== "signed" && cur.state !== "disputed" && cur.state !== "ambiguous")) return false;
         tx.update(r.id, { state: next });
         return true;
       });
@@ -510,9 +606,16 @@ export class SpendGuard {
     // A repeated callback for an authorization must not claim the next unsigned reservation.
     if (nonce !== undefined && this.byNonce.has(nonce)) return;
     // identical payments can be in flight at once: mark the first reserved id that is not signed yet
-    const entry = this.pending.get(this.key(url, r))?.find((x) => !this.signedIds.has(x.id));
+    const attempt = this.attempts.getStore();
+    const key = this.key(url, r);
+    const entry = this.pending
+      .get(key)
+      ?.find((x) => !this.signedIds.has(x.id) && (!attempt || (attempt.id === x.id && attempt.key === key)));
     const id = entry?.id;
-    if (!entry || !id) return;
+    if (!entry || !id) {
+      if (attempt) throw new Error("unmatched signing callback");
+      return;
+    }
     const facts = this.authFacts(payload);
     if (nonce !== undefined && !this.byNonce.has(nonce)) {
       entry.nonce = nonce;
@@ -521,23 +624,40 @@ export class SpendGuard {
     // With a nonce a late receipt can be matched exactly, so the entry lives as long as the record counts. Without one the
     // only match is by arrival order, and a dead entry at the head would capture the NEXT payment's receipt: it is forgotten
     // when its validity ends (the record keeps counting in the books either way).
-    if (nonce !== undefined && entry.nonce === nonce) entry.expiresAt = this.now() + DAY_MS;
+    entry.expiresAt = nonce !== undefined ? this.now() + DAY_MS : (this.store.atomically((tx) => tx.get(id))?.expiresAt ?? this.now());
     this.signedIds.add(id);
     // From here a signature exists. Its validity runs out after a few minutes, but that is not when the danger ends: the
     // server may submit it to the chain at any moment before then and simply never tell us, so "expired" proves nothing
     // about whether the money moved. Without a chain check the only safe books are the signer's: it counts for 24 h.
-    this.store.atomically((tx) => tx.update(id, { state: "signed", expiresAt: this.now() + DAY_MS, ...facts }));
+    this.store.atomically((tx) => {
+      const row = tx.get(id);
+      if (!row || row.state !== "signing") throw new Error("no active signing reservation");
+      tx.update(id, { state: row.createdAt <= this.now() - DAY_MS ? "ambiguous" : "signed", expiresAt: this.now() + DAY_MS, ...facts });
+    });
     this.auditAfterMoney("payment_signed", { id });
   }
 
-  private release(url: string, r: { network: string; asset: string; amount: string; payTo: string }, error: string) {
+  private release(url: string, r: { network: string; asset: string; amount: string; payTo: string }, error: Error) {
     // A failure before signing belongs to a reservation that has NO signature yet. Taking the oldest entry for this key would
     // free a payment that was already signed and is waiting for its receipt (found by the property tests): that signature
     // may still be spent, so its budget must stay.
-    const id = this.takeUnsigned(url, r);
+    const attempt = this.attempts.getStore();
+    const id = attempt?.id ?? this.takeUnsigned(url, r);
     if (!id) return;
-    this.store.atomically((tx) => tx.update(id, { state: "failed" }));
-    this.auditAfterMoney("payment_failed_before_signing", { id, error: error.slice(0, 200) });
+    // A generic SDK/provider failure does not prove that no signature escaped.
+    const definite = error instanceof DefinitelyNotSignedError;
+    const changed = this.store.atomically((tx) => {
+      if (tx.get(id)?.state !== "signing") return false;
+      tx.update(id, { state: definite ? "failed" : "ambiguous" });
+      return true;
+    });
+    if (changed) {
+      this.forget(id);
+      this.auditAfterMoney(definite ? "payment_failed_before_signing" : "payment_signing_ambiguous", {
+        id,
+        error: error.message.slice(0, 200),
+      });
+    }
   }
 
   private afterResponse(

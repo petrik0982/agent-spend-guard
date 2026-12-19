@@ -17,14 +17,15 @@ type Pending = { resolve: (s: `0x${string}`) => void; reject: (e: Error) => void
 
 async function exercise(commands: Command[]) {
   // Independent model: every started key call holds one unit until a definitive failure.
-  // Admission and completion are separate transitions. A currently latched stop withholds
-  // the result. We deliberately do not claim epoch revocation after halt/resume.
+  // Admission and completion are separate transitions. A halt fences every earlier key operation.
   const charged = new Set<number>();
   const seen = new Set<number>();
   const active: number[] = [];
   const provider = new Map<number, Pending>();
   let keyCalls = 0;
   let halted = false;
+  let epoch = 0;
+  const admitted = new Map<number, number>();
   const store = new MemoryStore();
   let invokingNonce = -1;
   const build = () =>
@@ -65,7 +66,7 @@ async function exercise(commands: Command[]) {
       charged.delete(n);
       pending.reject(new Error("definite pre-sign failure"));
     } else pending.resolve(sig);
-    expect(await pending.result).toBe(!fail && !halted);
+    expect(await pending.result).toBe(!fail && !halted && admitted.get(n) === epoch);
     provider.delete(n);
   };
   try {
@@ -89,6 +90,7 @@ async function exercise(commands: Command[]) {
         expect(keyCalls - before, context).toBe(expected ? 1 : 0);
         if (expected) {
           active.push(cmd.nonce);
+          admitted.set(cmd.nonce, epoch);
           charged.add(cmd.nonce);
           seen.add(cmd.nonce);
           provider.get(cmd.nonce)!.result = result;
@@ -96,6 +98,7 @@ async function exercise(commands: Command[]) {
       } else if (cmd.kind === "finish") await finish(cmd.slot, cmd.fail);
       else if (cmd.kind === "halt") {
         halted = true;
+        epoch++;
         signer.halt("test stop");
       } else if (cmd.kind === "resume") {
         halted = false;

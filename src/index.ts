@@ -3,6 +3,8 @@ export { AuditLog, AuditWriteError, type VerifyOptions, type VerifyResult } from
 export { MemoryStore, type SpendStore, type StoreTx } from "./store.js";
 export {
   viemChainVerifier,
+  finalizedChainVerifier,
+  type FinalizedContractClient,
   type ChainVerifier,
   type AuthorizationQuery,
   type AuthorizationStatus,
@@ -12,3 +14,4 @@ export { usdc, toAtomic, formatAtomic, parseAtomic } from "./money.js";
 export { resolvePolicy, evaluate, evaluateStateless, hostMatches, normalizeHost } from "./policy.js";
 export type * from "./types.js";
 export { createRemoteSigner, RemoteSignerError, type RemoteEvmSigner, type RemoteSignerOptions } from "./remote.js";
+export { DefinitelyNotSignedError } from "./outcome.js";

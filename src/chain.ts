@@ -11,7 +11,7 @@
  * anything that has viem's `readContract`. Answers are three-valued on purpose; "I could not find out" is `unknown`, never
  * `unused`: an unreachable or lagging RPC must not give money back.
  */
-export type AuthorizationStatus = "used" | "unused" | "unknown";
+export type AuthorizationStatus = "used" | "unused" | "finalized-unused" | "unknown";
 
 export interface AuthorizationQuery {
   network: string;
@@ -20,6 +20,8 @@ export interface AuthorizationQuery {
   payer: string;
   /** The 32-byte authorization nonce, 0x-prefixed. */
   nonce: string;
+  /** A finalized block must be strictly newer than this Unix time in milliseconds before unused is actionable. */
+  notBefore?: number;
 }
 
 export interface ChainVerifier {
@@ -33,6 +35,7 @@ export interface ReadContractClient {
     abi: readonly unknown[];
     functionName: "authorizationState";
     args: readonly [`0x${string}`, `0x${string}`];
+    blockNumber?: bigint;
   }): Promise<unknown>;
 }
 
@@ -70,6 +73,47 @@ export function viemChainVerifier(clientFor: (network: string) => ReadContractCl
           args: [q.payer as `0x${string}`, q.nonce as `0x${string}`],
         });
         return used === true ? "used" : used === false ? "unused" : "unknown";
+      } catch {
+        return "unknown";
+      }
+    },
+  };
+}
+
+/** A chain-specific client must support real finalized blocks; unsupported chains fail closed. */
+export interface FinalizedContractClient extends ReadContractClient {
+  getChainId(): Promise<number>;
+  getBlock(
+    args: { blockTag: "finalized" } | { blockNumber: bigint },
+  ): Promise<{ number: bigint | null; timestamp: bigint; hash: string | null }>;
+}
+export function finalizedChainVerifier(clientFor: (network: string) => FinalizedContractClient | undefined): ChainVerifier {
+  return {
+    async authorizationState(q) {
+      if (!ADDRESS.test(q.asset) || !ADDRESS.test(q.payer) || !BYTES32.test(q.nonce)) return "unknown";
+      try {
+        const client = clientFor(q.network);
+        if (!client || `eip155:${await client.getChainId()}` !== q.network) return "unknown";
+        const block = await client.getBlock({ blockTag: "finalized" });
+        if (block.number === null || !block.hash) return "unknown";
+        const used = await client.readContract({
+          address: q.asset as `0x${string}`,
+          abi: AUTHORIZATION_STATE_ABI,
+          functionName: "authorizationState",
+          args: [q.payer as `0x${string}`, q.nonce as `0x${string}`],
+          blockNumber: block.number,
+        });
+        const same = await client.getBlock({ blockNumber: block.number });
+        if (same.hash !== block.hash || same.timestamp !== block.timestamp) return "unknown";
+        if (used === true) return "used";
+        if (
+          used === false &&
+          q.notBefore !== undefined &&
+          Number.isSafeInteger(q.notBefore) &&
+          block.timestamp * 1000n > BigInt(q.notBefore)
+        )
+          return "finalized-unused";
+        return used === false ? "unused" : "unknown";
       } catch {
         return "unknown";
       }

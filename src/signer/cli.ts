@@ -63,6 +63,7 @@ if (cmd === "keygen") {
   const opts: ConstructorParameters<typeof SignerService>[0] = {
     account,
     agents: cfg.agents,
+    ...(cfg.walletPolicy ? { walletPolicy: cfg.walletPolicy } : {}),
     adminTokenSha256: cfg.adminTokenSha256,
     ...(cfg.haltTokenSha256 ? { haltTokenSha256: cfg.haltTokenSha256 } : {}),
     ...(cfg.statsTokenSha256 ? { statsTokenSha256: cfg.statsTokenSha256 } : {}),

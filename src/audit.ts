@@ -125,30 +125,34 @@ function lastLine(path: string): { text: string; complete: boolean } | undefined
 export class AuditLog {
   private seq = 0;
   private prev = GENESIS;
+  private inode = -1;
+  private mtime = -1;
   private size = -1; // file size after our last write; if it differs, another writer appended and we re-sync first
   readonly entries: AuditEntry[] = [];
   private readonly key: Buffer | undefined;
   constructor(private opts: AuditOptions = {}) {
+    this.opts = { ...opts };
     this.key = toKey(opts.key);
     if (opts.maxBytes !== undefined && (!Number.isInteger(opts.maxBytes) || opts.maxBytes < 4096))
       throw new Error("audit maxBytes must be an integer of at least 4096");
     const path = opts.path;
     if (path) {
       this.finishInterruptedRotation(path);
-      if (existsSync(path)) {
-        const res = AuditLog.verifyFile(path, this.key ? { key: this.key } : {});
+      if (existsSync(dirname(path))) {
+        const res = AuditLog.verifyRotated(path, this.key ? { key: this.key } : {});
         if (!res.ok) {
           const hint = this.key
             ? " (or the file was written with a different key or without one)"
             : " (or it was written with an audit key, which must be supplied)";
           throw new Error(`audit log ${path} is corrupt at line ${res.brokenAtLine}${hint}: refusing to continue`);
         }
-        const last = lastLine(path);
+        const last = existsSync(path) ? lastLine(path) : undefined;
         if (last) {
           const e = JSON.parse(last.text) as AuditEntry;
           this.seq = e.seq;
           this.prev = e.hash;
         }
+        if (existsSync(path)) this.rememberFile(path);
       }
     }
   }
@@ -163,35 +167,74 @@ export class AuditLog {
    */
   private finishInterruptedRotation(path: string): void {
     const next = `${path}.next`;
-    if (!existsSync(path) && existsSync(next)) renameSync(next, path);
+    if (!existsSync(path) && existsSync(next)) {
+      renameSync(next, path);
+      this.syncDir(path);
+    }
   }
 
   private resyncFromFile(): void {
     const path = this.opts.path;
-    if (!path || !existsSync(path)) return;
-    const size = statSync(path).size;
-    if (size === this.size) return;
-    let last: AuditEntry | undefined;
+    if (!path) return;
+    if (!existsSync(path)) {
+      if (this.seq > 0) throw new AuditWriteError("audit active file is missing");
+      return;
+    }
+    const stat = statSync(path);
+    if (stat.size === this.size && stat.ino === this.inode && stat.mtimeMs === this.mtime) return;
     try {
-      const l = lastLine(path);
-      if (l && !l.complete) throw new Error("no newline at the end");
-      last = l ? (JSON.parse(l.text) as AuditEntry) : undefined;
+      if (this.size >= 0 && stat.size > this.size && stat.ino === this.inode) {
+        // Verify just the newly appended suffix from our last known head, not the entire log on every writer handoff.
+        const fd = openSync(path, "r");
+        let tail: string;
+        try {
+          const bytes = Buffer.alloc(stat.size - this.size);
+          if (readSync(fd, bytes, 0, bytes.length, this.size) !== bytes.length) throw new Error("short audit read");
+          tail = bytes.toString("utf8");
+        } finally {
+          closeSync(fd);
+        }
+        if (!tail.endsWith("\n")) throw new Error("no newline at the end");
+        let seq = this.seq;
+        let prev = this.prev;
+        for (const line of tail.trimEnd().split("\n")) {
+          const { hash, ...entry } = JSON.parse(line) as AuditEntry;
+          if (entry.seq !== seq + 1 || entry.prevHash !== prev || hashOf(entry, this.key) !== hash) throw new Error("invalid audit suffix");
+          seq = entry.seq;
+          prev = hash;
+        }
+        this.seq = seq;
+        this.prev = prev;
+      } else {
+        const verified = AuditLog.verifyRotated(path, { ...(this.key ? { key: this.key } : {}), ...(this.seq ? { head: this.head } : {}) });
+        if (!verified.ok) throw new Error(verified.reason ?? "audit history is corrupt");
+        const l = lastLine(path);
+        if (l) {
+          const entry = JSON.parse(l.text) as AuditEntry;
+          this.seq = entry.seq;
+          this.prev = entry.hash;
+        }
+      }
+      this.rememberFile(path);
     } catch (cause) {
-      // A write that was cut short (power loss, disk full) leaves half a line. Appending after it would hide the damage
-      // inside the chain, so stop and let a human look at the file (see AuditLog.repairTail).
-      throw new AuditWriteError(`audit log ${path} ends in a damaged line; repair or move the file before continuing`, { cause });
+      throw new AuditWriteError(`audit log ${path} ends in a damaged line or history; repair or move the file before continuing`, {
+        cause,
+      });
     }
-    if (last && last.seq >= this.seq) {
-      this.seq = last.seq;
-      this.prev = last.hash;
-    }
+  }
+
+  private rememberFile(path: string): void {
+    const stat = statSync(path);
+    this.size = stat.size;
+    this.inode = stat.ino;
+    this.mtime = stat.mtimeMs;
   }
 
   /** One line, one write call, then fsync: a crash leaves either the whole line or (at worst) a torn last line. */
   private writeLine(path: string, line: string, flags: "a" | "w"): void {
     const fd = openSync(path, flags, 0o600);
     try {
-      writeSync(fd, line);
+      if (writeSync(fd, line) !== Buffer.byteLength(line)) throw new AuditWriteError("short audit write");
       if (this.opts.fsync !== false) fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -199,14 +242,20 @@ export class AuditLog {
   }
 
   private build(event: string, data: Record<string, unknown>): AuditEntry {
-    const base = { seq: this.seq + 1, ts: new Date((this.opts.now ?? Date.now)()).toISOString(), event, data, prevHash: this.prev };
+    const base = {
+      seq: this.seq + 1,
+      ts: new Date((this.opts.now ?? Date.now)()).toISOString(),
+      event,
+      data: JSON.parse(JSON.stringify(data)) as Record<string, unknown>,
+      prevHash: this.prev,
+    };
     return { ...base, hash: hashOf(base, this.key) };
   }
 
   private commit(entry: AuditEntry): void {
     this.seq = entry.seq;
     this.prev = entry.hash;
-    this.entries.push(entry);
+    this.entries.push(structuredClone(entry));
     if (this.entries.length > 10_000) this.entries.shift();
   }
 
@@ -221,7 +270,7 @@ export class AuditLog {
     renameSync(next, path); // 3: the new one takes its place
     this.syncDir(path);
     this.commit(marker);
-    this.size = statSync(path).size;
+    this.rememberFile(path);
     return marker;
   }
 
@@ -234,8 +283,8 @@ export class AuditLog {
       } finally {
         closeSync(fd);
       }
-    } catch {
-      /* directories cannot be opened for fsync everywhere (Windows); the file itself was already flushed */
+    } catch (error) {
+      if (process.platform !== "win32") throw error;
     }
   }
 
@@ -257,7 +306,7 @@ export class AuditLog {
         const fresh = !existsSync(path);
         this.writeLine(path, JSON.stringify(entry) + "\n", "a");
         if (fresh) this.syncDir(path);
-        this.size = statSync(path).size;
+        this.rememberFile(path);
       }
     } catch (e) {
       this.size = -1; // whatever happened to the file, look at it again before the next attempt
@@ -271,7 +320,7 @@ export class AuditLog {
 
   private fire(entry: AuditEntry): void {
     try {
-      this.opts.onEvent?.(entry);
+      this.opts.onEvent?.(structuredClone(entry));
     } catch {
       /* a broken sink must not stop payments from being logged */
     }
@@ -320,12 +369,13 @@ export class AuditLog {
     const firstSeq = seq + 1;
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i] as AuditEntry;
+      if (!e || typeof e !== "object") return { ok: false, brokenAtLine: i + 1 };
       const { hash, ...rest } = e;
       if (e.prevHash !== prev || e.seq !== seq + 1 || hashOf(rest, key) !== hash) return { ok: false, brokenAtLine: i + 1 };
       prev = hash;
       seq = e.seq;
     }
-    if (opts.head) {
+    if (opts.head && !(opts.head.seq === 0 && opts.head.hash === GENESIS && firstSeq === 1)) {
       const at = entries[opts.head.seq - firstSeq];
       if (!at || at.hash !== opts.head.hash)
         return {
@@ -337,7 +387,9 @@ export class AuditLog {
     return { ok: true };
   }
   static verifyFile(path: string, opts: VerifyOptions = {}): VerifyResult {
-    const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+    const contents = readFileSync(path, "utf8");
+    if (contents && !contents.endsWith("\n")) return { ok: false, brokenAtLine: contents.split("\n").length };
+    const lines = contents.split("\n").filter(Boolean);
     const parsed: AuditEntry[] = [];
     for (let i = 0; i < lines.length; i++) {
       try {
@@ -362,17 +414,21 @@ export class AuditLog {
       .map((x) => ({ file: join(dir, x.f), last: Number(x.m[1]) }))
       .sort((a, b) => a.last - b.last);
     const files = [...rotated.map((r) => r.file), path];
-    let expectPrev: string | undefined;
-    let expectSeq: number | undefined;
+    let expectPrev = GENESIS;
+    let expectSeq = 0;
+    let headSeen = !opts.head || (opts.head.seq === 0 && opts.head.hash === GENESIS);
     for (let i = 0; i < files.length; i++) {
       const f = files[i] as string;
-      if (!existsSync(f) || statSync(f).size === 0) continue; // nothing written yet
+      if (!existsSync(f) || statSync(f).size === 0) {
+        if (rotated.length === 0) continue;
+        return { ok: false, brokenAtLine: 0, reason: `missing or empty audit segment: ${basename(f)}` };
+      }
       const r = AuditLog.verifyFile(f, opts.key !== undefined ? { key: opts.key } : {});
       if (!r.ok) return { ok: false, brokenAtLine: r.brokenAtLine, reason: `${basename(f)}: ${r.reason ?? "chain broken"}` };
       const lines = readFileSync(f, "utf8").split("\n").filter(Boolean);
       const firstE = JSON.parse(lines[0] as string) as AuditEntry;
       const lastE = JSON.parse(lines[lines.length - 1] as string) as AuditEntry;
-      if (expectPrev !== undefined && (firstE.prevHash !== expectPrev || firstE.seq !== (expectSeq as number) + 1))
+      if (firstE.prevHash !== expectPrev || firstE.seq !== expectSeq + 1)
         return {
           ok: false,
           brokenAtLine: 1,
@@ -384,14 +440,18 @@ export class AuditLog {
           brokenAtLine: lines.length,
           reason: `${basename(f)} is named for entry ${(rotated[i] as { last: number }).last} but ends at ${lastE.seq}`,
         };
+      if (opts.head && opts.head.seq >= firstE.seq && opts.head.seq <= lastE.seq) {
+        const at = JSON.parse(lines[opts.head.seq - firstE.seq]!) as AuditEntry;
+        headSeen = at.hash === opts.head.hash;
+      }
       expectPrev = lastE.hash;
       expectSeq = lastE.seq;
     }
-    if (opts.head && (expectSeq as number) < opts.head.seq)
+    if (opts.head && !headSeen)
       return {
         ok: false,
         brokenAtLine: 0,
-        reason: `the log ends at entry ${expectSeq} but entry ${opts.head.seq} was recorded: the tail was cut off`,
+        reason: `recorded audit head ${opts.head.seq} is missing or different`,
       };
     return { ok: true };
   }

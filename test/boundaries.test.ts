@@ -67,7 +67,7 @@ describe("what the agent side can reach", () => {
 });
 
 describe("what the signer side may use from the library side", () => {
-  const ALLOWED = new Set(["audit.ts", "money.ts", "policy.ts", "store.ts", "store-sqlite.ts", "types.ts"]);
+  const ALLOWED = new Set(["audit.ts", "money.ts", "policy.ts", "store.ts", "store-sqlite.ts", "types.ts", "outcome.ts"]);
   const signerFiles = listTs(join(SRC, "signer"));
   it("only the shared modules, never the guard or the root entry", () => {
     for (const f of signerFiles) {

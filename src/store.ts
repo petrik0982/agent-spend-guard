@@ -1,5 +1,5 @@
 import type { SpendRecord } from "./types.js";
-import { DAY_MS, inRollingDay } from "./policy.js";
+import { DAY_MS, inRollingDay, isOutstanding } from "./policy.js";
 
 export interface StoreTx {
   insert(r: SpendRecord): void;
@@ -8,6 +8,8 @@ export interface StoreTx {
     patch: Partial<Pick<SpendRecord, "state" | "txHash" | "amount" | "expiresAt" | "nonce" | "payer" | "validUntil">>,
   ): void;
   get(id: string): SpendRecord | undefined;
+  /** Unfinished key operations never expire merely because time passed. */
+  outstanding?(): SpendRecord[];
   /** All records created at or after `sinceMs`, oldest first. Pass 0 for everything. */
   since(sinceMs: number): SpendRecord[];
   /**
@@ -33,62 +35,123 @@ export interface SpendStore {
 }
 
 /** Dashboard reads keep store transaction semantics centralized without changing inclusive queries elsewhere. */
+export function decisionRecords(tx: StoreTx, since: number): SpendRecord[] {
+  const recent = tx.since(since);
+  const ids = new Set(recent.map((r) => r.id));
+  return recent.concat((tx.outstanding?.() ?? tx.since(0).filter(isOutstanding)).filter((r) => !ids.has(r.id)));
+}
 export const currentDailyRecords = (store: SpendStore, now: number) =>
-  store.atomically((tx) => tx.since(now - DAY_MS).filter((r) => inRollingDay(r.createdAt, now)));
+  store.atomically((tx) => decisionRecords(tx, now - DAY_MS).filter((r) => inRollingDay(r.createdAt, now) || isOutstanding(r)));
+
+/** A transaction is synchronous and its handle is only valid inside the callback. */
+export function runStoreTransaction<T>(fn: (tx: StoreTx) => T, tx: StoreTx): T {
+  let active = true;
+  const scoped = Object.fromEntries(
+    Object.entries(tx).map(([key, method]) => [
+      key,
+      (...args: unknown[]) => {
+        if (!active) throw new Error("store transaction is closed");
+        return (method as (...args: unknown[]) => unknown)(...args);
+      },
+    ]),
+  ) as unknown as StoreTx;
+  try {
+    const result = fn(scoped);
+    if (result && typeof (result as { then?: unknown }).then === "function") {
+      void Promise.resolve(result).catch(() => {});
+      throw new Error("store transactions must be synchronous");
+    }
+    return result;
+  } finally {
+    active = false;
+  }
+}
+
+/** Terminal decisions cannot be reopened by a late callback. Signed amounts are immutable. */
+export function mayUpdate(r: SpendRecord, patch: Parameters<StoreTx["update"]>[1]): boolean {
+  if (r.state === "settled" || r.state === "failed" || r.state === "expired") return false;
+  if (patch.amount !== undefined && patch.amount !== r.amount && r.state !== "reserved") throw new Error("signed amount is immutable");
+  return true;
+}
 
 export class MemoryStore implements SpendStore {
   private rows = new Map<string, SpendRecord>();
   private totals = new Map<string, bigint>();
   private payees = new Set<string>();
+  private flags = new Map<string, string>();
+  private undo: Array<() => void> | undefined;
+
+  private put<K, V>(map: Map<K, V>, key: K, value: V | undefined) {
+    const old = map.get(key);
+    this.undo?.push(() => {
+      if (old === undefined) map.delete(key);
+      else map.set(key, old);
+    });
+    if (value === undefined) map.delete(key);
+    else map.set(key, value);
+  }
   private settle(r: SpendRecord) {
     const k = `${r.network}|${r.asset.toLowerCase()}`;
-    this.totals.set(k, (this.totals.get(k) ?? 0n) + BigInt(r.amount));
-    this.payees.add(r.payTo.toLowerCase());
+    this.put(this.totals, k, (this.totals.get(k) ?? 0n) + BigInt(r.amount));
+    const payee = r.payTo.toLowerCase();
+    if (!this.payees.has(payee)) {
+      this.undo?.push(() => this.payees.delete(payee));
+      this.payees.add(payee);
+    }
   }
-  private flags = new Map<string, string>();
   atomically<T>(fn: (tx: StoreTx) => T): T {
-    // Node runs this synchronously, so nothing can interleave.
-    return fn({
-      insert: (r) => {
-        this.rows.set(r.id, { ...r });
-        if (r.state === "settled") this.settle(r);
-      },
-      update: (id, patch) => {
-        const r = this.rows.get(id);
-        if (!r) return;
-        const was = r.state;
-        Object.assign(r, patch);
-        if (was !== "settled" && r.state === "settled") this.settle(r); // counted once, at the moment it becomes settled
-      },
-      presumeSpent: (cutoffMs) => {
-        let n = 0;
-        for (const r of this.rows.values()) {
-          if ((r.state === "signed" || r.state === "disputed") && r.createdAt <= cutoffMs) {
-            r.state = "settled";
-            this.settle(r);
-            n++;
+    if (this.undo) throw new Error("nested store transaction");
+    this.undo = [];
+    try {
+      return runStoreTransaction(fn, {
+        insert: (r) => {
+          if (this.rows.has(r.id)) throw new Error("duplicate spend id");
+          this.put(this.rows, r.id, { ...r });
+          if (r.state === "settled") this.settle(r);
+        },
+        update: (id, patch) => {
+          const r = this.rows.get(id);
+          if (!r || !mayUpdate(r, patch)) return;
+          const next = { ...r, ...patch };
+          this.put(this.rows, id, next);
+          if (next.state === "settled") this.settle(next);
+        },
+        presumeSpent: (cutoffMs) => {
+          let n = 0;
+          for (const r of this.rows.values()) {
+            if ((r.state === "signed" || r.state === "disputed") && r.createdAt <= cutoffMs) {
+              const next = { ...r, state: "settled" as const };
+              this.put(this.rows, r.id, next);
+              this.settle(next);
+              n++;
+            }
           }
-        }
-        return n;
-      },
-      settledTotal: (network, asset) => this.totals.get(`${network}|${asset.toLowerCase()}`) ?? 0n,
-      isKnownPayee: (payTo) => this.payees.has(payTo.toLowerCase()),
-      get: (id) => {
-        const r = this.rows.get(id);
-        return r ? { ...r } : undefined;
-      },
-      since: (ms) =>
-        [...this.rows.values()]
-          .filter((r) => r.createdAt >= ms)
-          .sort((a, b) => a.createdAt - b.createdAt)
-          .map((r) => ({ ...r })),
-    });
+          return n;
+        },
+        settledTotal: (network, asset) => this.totals.get(`${network}|${asset.toLowerCase()}`) ?? 0n,
+        isKnownPayee: (payTo) => this.payees.has(payTo.toLowerCase()),
+        get: (id) => {
+          const r = this.rows.get(id);
+          return r ? { ...r } : undefined;
+        },
+        since: (ms) =>
+          [...this.rows.values()]
+            .filter((r) => r.createdAt >= ms)
+            .sort((a, b) => a.createdAt - b.createdAt)
+            .map((r) => ({ ...r })),
+        outstanding: () => [...this.rows.values()].filter(isOutstanding).map((r) => ({ ...r })),
+      });
+    } catch (error) {
+      for (const revert of this.undo.reverse()) revert();
+      throw error;
+    } finally {
+      this.undo = undefined;
+    }
   }
   getFlag(k: string) {
     return this.flags.get(k);
   }
   setFlag(k: string, v: string | undefined) {
-    if (v === undefined) this.flags.delete(k);
-    else this.flags.set(k, v);
+    this.put(this.flags, k, v);
   }
 }

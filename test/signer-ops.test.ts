@@ -35,11 +35,15 @@ describe("signer operational boundaries", () => {
   });
   it("readiness fails closed when store access fails without leaking an internal error", async () => {
     class BrokenStore extends MemoryStore {
-      override getFlag(_k: string): string | undefined {
+      broken = false;
+      override getFlag(k: string): string | undefined {
+        if (!this.broken) return super.getFlag(k);
         throw new Error("private datastore information");
       }
     }
-    const srv = createSignerServer(service(new BrokenStore()));
+    const store = new BrokenStore();
+    const srv = createSignerServer(service(store));
+    store.broken = true;
     const { url } = await srv.listen();
     try {
       const r = await fetch(url + "/readyz");

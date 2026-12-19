@@ -18,3 +18,4 @@ export {
 export { createSignerServer, type SignerServerOptions, type SignerTlsOptions } from "./server.js";
 export { assertKeyMayServe, isMainnetLike, TESTNET_CHAIN_IDS, type KeyProtection, type SignerAccount } from "./key-source.js";
 export { parseTransferAuthorization, SignerDenied } from "./typed-data.js";
+export { DefinitelyNotSignedError } from "../outcome.js";
