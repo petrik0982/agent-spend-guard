@@ -6,6 +6,7 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 ## [Unreleased]
 
 ### Added
+- Text that a server controls (scheme, network, asset, host, URL in a 402) is cleaned before it appears in a refusal that the agent reads or in an approval prompt: control characters, ESC, bidirectional and zero-width characters and line breaks are replaced, length is bounded (`src/sanitize.ts`). Audit lines keep the raw value as JSON-escaped data.
 - Policies are validated at load: networks must be `eip155:<id>` and addresses 0x plus 40 hex digits (BREAKING for typos and non-EVM chains, which used to be accepted and case-folded). The signer stores nonce, payer and validity of each signature as columns.
 - Repository hygiene: `coverage/` is no longer tracked (it was, despite being ignored), a test fails if generated files, env/key files or database/audit files are ever tracked, a `secrets` workflow scans history with gitleaks (test TLS keys allow-listed).
 - Audit log durability: every entry is flushed (fsync) before `append` returns, the last line is read from the end of the file instead of the whole file, optional rotation (`auditMaxBytes`, signer config `auditMaxBytes`) with one continuous hash chain across files and `AuditLog.verifyRotated`, and `AuditLog.repairTail` for a line torn by a crash. A last line without its newline now stops the writer too. Option `fsync: false` exists for tests.

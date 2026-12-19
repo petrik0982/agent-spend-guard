@@ -5,6 +5,7 @@ import type { x402Client } from "@x402/core/client";
 import type { ChainVerifier } from "./chain.js";
 import { AuditLog, type AuditOptions } from "./audit.js";
 import { formatAtomic } from "./money.js";
+import { forDisplay } from "./sanitize.js";
 import {
   evaluate,
   evaluateStateless,
@@ -304,13 +305,13 @@ export class SpendGuard {
       } else {
         const req: ApprovalRequest = {
           id: randomUUID(),
-          reason: decision.reason,
-          url,
-          host: view.host,
-          payTo: r.payTo,
-          network: r.network,
-          asset: r.asset,
-          symbol,
+          reason: forDisplay(decision.reason, 300),
+          url: forDisplay(url, 500),
+          host: forDisplay(view.host, 253),
+          payTo: forDisplay(r.payTo, 100),
+          network: forDisplay(r.network, 100),
+          asset: forDisplay(r.asset, 100),
+          symbol: forDisplay(symbol, 40),
           amount: r.amount,
           display,
         };
@@ -333,7 +334,7 @@ export class SpendGuard {
       const code = decision.action === "deny" ? decision.code : "UNKNOWN";
       const message = decision.action === "deny" ? decision.message : "not allowed";
       this.tryAudit("payment_denied", { ...view, code, message }); // it is a denial whether or not it can be written down
-      return { abort: true, reason: `Payment blocked by spend guard [${code}]: ${message}` };
+      return { abort: true, reason: `Payment blocked by spend guard [${code}]: ${forDisplay(message, 300)}` };
     }
 
     // Reserve under the same atomic section that re-checks the budget, so parallel requests cannot overspend together.
@@ -362,7 +363,7 @@ export class SpendGuard {
     });
     if (reserved.action === "deny") {
       this.tryAudit("payment_denied", { ...view, code: reserved.code, message: reserved.message });
-      return { abort: true, reason: `Payment blocked by spend guard [${reserved.code}]: ${reserved.message}` };
+      return { abort: true, reason: `Payment blocked by spend guard [${reserved.code}]: ${forDisplay(reserved.message, 300)}` };
     }
     const k = this.key(url, r);
     this.sweepPending(now);
