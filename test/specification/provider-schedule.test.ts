@@ -4,36 +4,8 @@ import { SignerService, sha256Hex } from "../../src/signer/index.js";
 import { MemoryStore } from "../../src/store.js";
 import { START } from "./signer-model.js";
 
-const payer = ("0x" + "1".repeat(40)) as `0x${string}`;
-const payee = "0x" + "2".repeat(40);
-const asset = "0x" + "3".repeat(40);
-const sig = ("0x" + "ab".repeat(65)) as `0x${string}`;
-const nonceHex = (n: number) => "0x" + n.toString(16).padStart(64, "0");
-
-function typed(n: number) {
-  return {
-    domain: { name: "Mock", version: "1", chainId: 84532, verifyingContract: asset },
-    primaryType: "TransferWithAuthorization",
-    types: {
-      TransferWithAuthorization: [
-        { name: "from", type: "address" },
-        { name: "to", type: "address" },
-        { name: "value", type: "uint256" },
-        { name: "validAfter", type: "uint256" },
-        { name: "validBefore", type: "uint256" },
-        { name: "nonce", type: "bytes32" },
-      ],
-    },
-    message: {
-      from: payer,
-      to: payee,
-      value: "1",
-      validAfter: String(START / 1000 - 10),
-      validBefore: String(START / 1000 + 60),
-      nonce: nonceHex(n),
-    },
-  };
-}
+import { assets, payer, payee, signature as sig, request, typed, parameters } from "./fixtures.js";
+const asset = assets[0];
 
 type Command =
   | { kind: "start"; nonce: number }
@@ -103,7 +75,7 @@ async function exercise(commands: Command[]) {
         const expected = !halted && !seen.has(cmd.nonce) && charged.size < 3;
         invokingNonce = cmd.nonce;
         const before = keyCalls;
-        const result = signer.signTypedData("a", typed(cmd.nonce)).then(
+        const result = signer.signTypedData("a", typed(request(cmd.nonce, { agent: "a", amount: 1 }), START)).then(
           (s) => {
             expect(s).toBe(sig);
             return true;
@@ -165,14 +137,6 @@ describe("generated asynchronous provider schedules", () => {
     ]);
   });
   it("compares unknown interleavings against the reservation and stop model", async () => {
-    const seed = Number(process.env.FC_SEED ?? "236711");
-    const numRuns = Number(process.env.FC_RUNS ?? "160");
-    if (!Number.isSafeInteger(seed) || seed < -2147483648 || seed > 2147483647 || !Number.isSafeInteger(numRuns) || numRuns < 1)
-      throw new Error("FC_SEED must be a signed 32-bit integer and FC_RUNS must be positive");
-    await fc.assert(fc.asyncProperty(fc.array(commands, { minLength: 4, maxLength: 70 }), exercise), {
-      seed,
-      numRuns,
-      ...(process.env.FC_PATH !== undefined ? { path: process.env.FC_PATH } : {}),
-    });
+    await fc.assert(fc.asyncProperty(fc.array(commands, { minLength: 4, maxLength: 70 }), exercise), parameters());
   }, 60_000);
 });

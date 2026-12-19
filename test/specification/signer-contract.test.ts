@@ -8,12 +8,8 @@ import { MemoryStore, type SpendStore } from "../../src/store.js";
 import { SqliteStore } from "../../src/store-sqlite.js";
 import { SpendGuard } from "../../src/index.js";
 import { DAY, ProductModel, RULES, START, type Action, type Request } from "./signer-model.js";
+import { assets, payer, payee, signature, request, typed, parameters } from "./fixtures.js";
 
-const address = (digit: string): `0x${string}` => `0x${digit.repeat(40)}`;
-const payer = address("1");
-const payee = address("2");
-const assets = [address("3"), address("4"), address("5")] as const;
-const signature = `0x${"ab".repeat(65)}` as const;
 const makePolicy = (lifetime: boolean, duplicateSeconds = 5): SignerPolicy => ({
   assets: RULES.map((r, i) => ({
     network: "eip155:84532",
@@ -33,43 +29,27 @@ const makePolicy = (lifetime: boolean, duplicateSeconds = 5): SignerPolicy => ({
   maxTimeoutSeconds: 120,
 });
 
-const request = (nonce: number, over: Partial<Request> = {}): Request => ({
-  kind: "pay",
-  agent: "b",
-  asset: 0,
-  amount: 2,
-  nonce,
-  recipient: true,
-  payer: true,
-  network: true,
-  earliest: -10,
-  latest: 60,
-  providerFails: false,
-  ...over,
-});
-
-const typed = (r: Request, now: number) => ({
-  domain: { name: "Mock token", version: "1", chainId: r.network ? 84532 : 11155111, verifyingContract: assets[r.asset] },
-  primaryType: "TransferWithAuthorization",
-  types: {
-    TransferWithAuthorization: [
-      { name: "from", type: "address" },
-      { name: "to", type: "address" },
-      { name: "value", type: "uint256" },
-      { name: "validAfter", type: "uint256" },
-      { name: "validBefore", type: "uint256" },
-      { name: "nonce", type: "bytes32" },
-    ],
-  },
-  message: {
-    from: r.payer ? payer : address("6"),
-    to: r.recipient ? payee : address("7"),
-    value: String(r.amount),
-    validAfter: String(Math.floor(now / 1000) + r.earliest),
-    validBefore: String(Math.floor(now / 1000) + r.latest),
-    nonce: "0x" + r.nonce.toString(16).padStart(64, "0"),
-  },
-});
+// Same retained settlement fixture, different contracts: deduplication and dashboard accounting.
+const settledUrl = "https://example.invalid/";
+function settledStore() {
+  const store = new MemoryStore();
+  store.atomically((tx) =>
+    tx.insert({
+      id: "old-payment",
+      state: "settled",
+      createdAt: START,
+      expiresAt: START + 60_000,
+      network: "eip155:84532",
+      asset: assets[0],
+      amount: "2",
+      payTo: payee,
+      host: "example.invalid",
+      url: settledUrl,
+      scheme: "exact",
+    }),
+  );
+  return store;
+}
 
 const decimal = (n: number, decimals: number) => (n / 10 ** decimals).toFixed(decimals).replace(/\.?0+$/, "");
 
@@ -200,14 +180,6 @@ const actions: fc.Arbitrary<Action> = fc.oneof(
   { weight: 1, arbitrary: fc.constantFrom({ kind: "halt" } as const, { kind: "resume" } as const, { kind: "restart" } as const) },
 );
 
-function parameters() {
-  const seed = Number(process.env.FC_SEED ?? "236711");
-  const numRuns = Number(process.env.FC_RUNS ?? "160");
-  if (!Number.isSafeInteger(seed) || seed < -2147483648 || seed > 2147483647 || !Number.isSafeInteger(numRuns) || numRuns < 1)
-    throw new Error("FC_SEED must be a signed 32-bit integer and FC_RUNS must be positive");
-  return { seed, numRuns, ...(process.env.FC_PATH !== undefined ? { path: process.env.FC_PATH } : {}) };
-}
-
 describe("independent signer product contract", () => {
   it("refuses equal-amount loops with different nonces inside the explicitly enabled duplicate window", async () => {
     await runHistory([request(1), request(2), { kind: "advance", ms: 5_000 }, request(3)], "memory");
@@ -238,24 +210,9 @@ describe("independent signer product contract", () => {
     await runHistory([request(1, { earliest: 60, latest: 60 }), request(1)], "memory");
   });
   it("guard honors long duplicate windows over retained settlement history", async () => {
-    const store = new MemoryStore();
+    const store = settledStore();
     const policy = { ...makePolicy(false, (2 * DAY) / 1000), requireResourceHostMatch: false };
-    const url = "https://example.invalid/";
-    store.atomically((tx) =>
-      tx.insert({
-        id: "old-payment",
-        state: "settled",
-        createdAt: START,
-        expiresAt: START + 60_000,
-        network: "eip155:84532",
-        asset: assets[0],
-        amount: "2",
-        payTo: payee,
-        host: "example.invalid",
-        url,
-        scheme: "exact",
-      }),
-    );
+    const url = settledUrl;
     let now = START + DAY + 1;
     const guard = new SpendGuard({ policy, store, now: () => now, allowAnyHost: true, allowAnyPayee: true });
     const hook: { before?: (c: never) => Promise<unknown> } = {};
@@ -306,23 +263,8 @@ describe("independent signer product contract", () => {
     );
   });
   it("guard stats use the same strict rolling boundary as payment admission", () => {
-    const store = new MemoryStore();
+    const store = settledStore();
     const policy = makePolicy(false);
-    store.atomically((tx) =>
-      tx.insert({
-        id: "settled",
-        state: "settled",
-        createdAt: START,
-        expiresAt: START + 60_000,
-        network: "eip155:84532",
-        asset: assets[0],
-        amount: "2",
-        payTo: payee,
-        host: "example.invalid",
-        url: "https://example.invalid/",
-        scheme: "exact",
-      }),
-    );
     const guard = new SpendGuard({ policy, store, now: () => START + DAY, allowAnyHost: true, allowAnyPayee: true });
     expect(guard.stats().assets[0]).toMatchObject({ used24h: "0", remaining24h: "0.000008" });
   });

@@ -1,7 +1,13 @@
 import { formatAtomic, parseAtomic } from "./money.js";
 import type { AssetRule, Decision, GuardPolicy, PaymentInput, SpendRecord } from "./types.js";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 86_400_000;
+
+/** The lower edge of a rolling day is excluded; store.since is inclusive by contract. */
+export const inRollingDay = (createdAt: number, now: number): boolean => createdAt > now - DAY_MS;
+
+/** Read enough retained history for both budgets and configured duplicate protection. */
+export const decisionHistoryStart = (now: number, duplicateSeconds: number): number => now - Math.max(DAY_MS, duplicateSeconds * 1000);
 
 export interface ResolvedPolicy extends Required<
   Omit<GuardPolicy, "allowedHosts" | "blockedHosts" | "allowedPayTo" | "blockedPayTo" | "globalDailyBudgetUsd">
@@ -310,7 +316,7 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
   // --- budgets --------------------------------------------------------------
   const sameAsset = hist.records.filter((r) => r.network === input.network && r.asset.toLowerCase() === rule.asset && recordCounts(r, now));
   const amt = (r: SpendRecord) => BigInt(r.amount);
-  const daily = sameAsset.filter((r) => r.createdAt > now - DAY_MS).reduce((s, r) => s + amt(r), 0n);
+  const daily = sameAsset.filter((r) => inRollingDay(r.createdAt, now)).reduce((s, r) => s + amt(r), 0n);
   const dailyBudget = parseAtomic(rule.dailyBudget) as bigint;
   if (daily + amount > dailyBudget) {
     return deny(
@@ -321,7 +327,7 @@ export function evaluate(policy: ResolvedPolicy, input: PaymentInput, hist: Hist
   if (policy.globalDailyBudgetUsd !== undefined) {
     // One ceiling over every asset. Records of an asset that is no longer in the policy cannot be priced and are left out.
     const spentUsd = hist.records
-      .filter((r) => r.createdAt > now - DAY_MS && recordCounts(r, now))
+      .filter((r) => inRollingDay(r.createdAt, now) && recordCounts(r, now))
       .reduce((s, r) => {
         const rr = findAssetRule(policy, r.network, r.asset);
         return rr ? s + toUsdMicro(amt(r), rr.decimals) : s;

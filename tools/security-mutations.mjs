@@ -13,12 +13,20 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mutations = [
   {
-    id: "M-GUARD-DUPLICATE-HORIZON",
-    file: "src/guard.ts",
-    before: "now - Math.max(DAY_MS, this.policy.duplicateWindowSeconds * 1000)",
+    id: "M-DUPLICATE-HORIZON",
+    file: "src/policy.ts",
+    before: "now - Math.max(DAY_MS, duplicateSeconds * 1000)",
     after: "now - DAY_MS",
     test: "test/specification/signer-contract.test.ts",
-    expected: "guard honors long duplicate windows",
+    expected: ["guard honors long duplicate windows", "duplicate windows longer than the daily window"],
+  },
+  {
+    id: "M-STATS-BOUNDARY",
+    file: "src/store.ts",
+    before: "tx.since(now - DAY_MS).filter((r) => inRollingDay(r.createdAt, now))",
+    after: "tx.since(now - DAY_MS)",
+    test: "test/specification/signer-contract.test.ts",
+    expected: ["guard stats use the same strict rolling boundary", "does not present a stale budget"],
   },
   {
     id: "M-SIGNER-DUPLICATE",
@@ -27,30 +35,6 @@ const mutations = [
     after: "...r,",
     test: "test/specification/signer-contract.test.ts",
     expected: "refuses equal-amount loops",
-  },
-  {
-    id: "M-SIGNER-DUPLICATE-HORIZON",
-    file: "src/signer/service.ts",
-    before: "nowMs - Math.max(DAY_MS, pol.duplicateWindowSeconds * 1000)",
-    after: "nowMs - DAY_MS",
-    test: "test/specification/signer-contract.test.ts",
-    expected: "duplicate windows longer than the daily window",
-  },
-  {
-    id: "M-SIGNER-STATS-BOUNDARY",
-    file: "src/signer/service.ts",
-    before: "tx.since(now - DAY_MS).filter((r) => r.createdAt > now - DAY_MS)",
-    after: "tx.since(now - DAY_MS)",
-    test: "test/specification/signer-contract.test.ts",
-    expected: "does not present a stale budget",
-  },
-  {
-    id: "M-GUARD-STATS-BOUNDARY",
-    file: "src/guard.ts",
-    before: "tx.since(now - DAY_MS).filter((r) => r.createdAt > now - DAY_MS)",
-    after: "tx.since(now - DAY_MS)",
-    test: "test/specification/signer-contract.test.ts",
-    expected: "guard stats use the same strict rolling boundary",
   },
   {
     id: "M-SIGNER-EMPTY-INTERVAL",
@@ -160,9 +144,9 @@ try {
     }
     if (!existsSync(reportPath) || result.status !== 1) throw new Error(`${m.id}: survived or invalid run (exit ${result.status})`);
     const report = JSON.parse(readFileSync(reportPath, "utf8"));
-    const failed = report.testResults
-      .flatMap((r) => r.assertionResults)
-      .some((r) => r.status === "failed" && r.fullName.includes(m.expected));
+    const assertions = report.testResults.flatMap((r) => r.assertionResults);
+    const expected = Array.isArray(m.expected) ? m.expected : [m.expected];
+    const failed = expected.every((name) => assertions.some((r) => r.status === "failed" && r.fullName.includes(name)));
     if (!failed) throw new Error(`${m.id}: not killed by the named assertion; check the report`);
     console.log(`${m.id}: KILLED (${m.expected})`);
     count++;

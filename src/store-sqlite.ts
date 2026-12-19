@@ -1,4 +1,5 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { DAY_MS } from "./policy.js";
 import type { SpendStore, StoreTx } from "./store.js";
 import type { SpendRecord } from "./types.js";
 
@@ -16,7 +17,8 @@ import type { SpendRecord } from "./types.js";
  *   1  tables `spends` and `flags`
  */
 const SCHEMA_VERSION = 2;
-const MIN_PRUNE_AGE_MS = 2 * 86_400_000;
+
+const MIN_PRUNE_AGE_MS = 2 * DAY_MS;
 
 /** Durable store. Uses BEGIN IMMEDIATE so several processes sharing one file cannot overspend together. */
 export class SqliteStore implements SpendStore {

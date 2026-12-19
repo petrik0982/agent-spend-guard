@@ -3,12 +3,10 @@ import { existsSync } from "node:fs";
 import { assertKeyMayServe, type KeyProtection, type SignerAccount } from "./key-source.js";
 import { AuditLog, type AuditOptions } from "../audit.js";
 import { formatAtomic } from "../money.js";
-import { assertKnownKeys, evaluate, resolvePolicy, type ResolvedPolicy } from "../policy.js";
-import { MemoryStore, type SpendStore } from "../store.js";
+import { assertKnownKeys, decisionHistoryStart, evaluate, resolvePolicy, type ResolvedPolicy } from "../policy.js";
+import { currentDailyRecords, MemoryStore, type SpendStore } from "../store.js";
 import type { GuardPolicy, PaymentInput } from "../types.js";
 import { parseTransferAuthorization, SignerDenied } from "./typed-data.js";
-
-const DAY_MS = 86_400_000;
 
 export const sha256Hex = (s: string) => createHash("sha256").update(s).digest("hex");
 export function tokenMatches(token: string, expectedSha256: string): boolean {
@@ -232,7 +230,7 @@ export class SignerService {
 
   stats(agentId?: string) {
     const now = this.now();
-    const recs = this.store.atomically((tx) => tx.since(now - DAY_MS).filter((r) => r.createdAt > now - DAY_MS));
+    const recs = currentDailyRecords(this.store, now);
     const ids = agentId ? [agentId] : Object.keys(this.opts.agents);
     return {
       address: this.address,
@@ -306,7 +304,7 @@ export class SignerService {
     const outcome = this.store.atomically((tx) => {
       if (tx.get(p.nonce)) return { code: "NONCE_REUSED", message: "this nonce was already signed" } as const;
       const mine = tx
-        .since(needsAll ? 0 : nowMs - Math.max(DAY_MS, pol.duplicateWindowSeconds * 1000))
+        .since(needsAll ? 0 : decisionHistoryStart(nowMs, pol.duplicateWindowSeconds))
         .filter((r) => r.host === agentId)
         // A signature may be settled any time before validBefore and we cannot see the chain: count it for the whole window.
         // The signer sees no resource URL. Group equivalent requests by agent/asset/payee/amount,

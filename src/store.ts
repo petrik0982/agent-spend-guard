@@ -1,4 +1,5 @@
 import type { SpendRecord } from "./types.js";
+import { DAY_MS, inRollingDay } from "./policy.js";
 
 export interface StoreTx {
   insert(r: SpendRecord): void;
@@ -30,6 +31,10 @@ export interface SpendStore {
   setFlag(key: string, value: string | undefined): void;
   close?(): void;
 }
+
+/** Dashboard reads keep store transaction semantics centralized without changing inclusive queries elsewhere. */
+export const currentDailyRecords = (store: SpendStore, now: number) =>
+  store.atomically((tx) => tx.since(now - DAY_MS).filter((r) => inRollingDay(r.createdAt, now)));
 
 export class MemoryStore implements SpendStore {
   private rows = new Map<string, SpendRecord>();

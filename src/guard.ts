@@ -7,6 +7,8 @@ import { AuditLog, type AuditOptions } from "./audit.js";
 import { formatAtomic } from "./money.js";
 import { forDisplay } from "./sanitize.js";
 import {
+  DAY_MS,
+  decisionHistoryStart,
   evaluate,
   evaluateStateless,
   findAssetRule,
@@ -16,10 +18,9 @@ import {
   resolvePolicy,
   type ResolvedPolicy,
 } from "./policy.js";
-import { MemoryStore, type SpendStore } from "./store.js";
+import { currentDailyRecords, MemoryStore, type SpendStore } from "./store.js";
 import type { ApprovalRequest, Decision, GuardPolicy, PaymentInput, SpendRecord } from "./types.js";
 
-const DAY_MS = 86_400_000;
 /** Extra seconds an unconfirmed authorization keeps counting after its stated validity (clock skew, slow facilitators). */
 const EXPIRY_GRACE_MS = 60_000;
 
@@ -224,7 +225,7 @@ export class SpendGuard {
   /** Current budget picture, for dashboards and tests. */
   stats() {
     const now = this.now();
-    const recs = this.store.atomically((tx) => tx.since(now - DAY_MS).filter((r) => r.createdAt > now - DAY_MS));
+    const recs = currentDailyRecords(this.store, now);
     return {
       halted: this.haltedReason(),
       assets: this.policy.assets.map((a) => {
@@ -270,18 +271,17 @@ export class SpendGuard {
     return input;
   }
 
-  /** Duplicate protection may need older retained rows than the daily budget. */
-  private decisionHistoryStart(now: number): number {
-    return now - Math.max(DAY_MS, this.policy.duplicateWindowSeconds * 1000);
-  }
-
   private decide(input: PaymentInput, approved: boolean): Decision {
     const halted = this.haltedReason();
     if (halted !== undefined) return { action: "deny", code: "HALTED", message: `spending is halted: ${halted}` };
     const now = this.now();
     return this.store.atomically((tx) => {
       tx.presumeSpent(now - DAY_MS);
-      const d = evaluate(this.policy, input, { records: tx.since(this.decisionHistoryStart(now)), now, lifetime: tx });
+      const d = evaluate(this.policy, input, {
+        records: tx.since(decisionHistoryStart(now, this.policy.duplicateWindowSeconds)),
+        now,
+        lifetime: tx,
+      });
       return d.action === "approve" && approved ? { action: "allow" as const } : d;
     });
   }
@@ -348,7 +348,11 @@ export class SpendGuard {
     const id = randomUUID();
     const reserved = this.store.atomically((tx) => {
       tx.presumeSpent(now - DAY_MS);
-      const d = evaluate(this.policy, input, { records: tx.since(this.decisionHistoryStart(now)), now, lifetime: tx });
+      const d = evaluate(this.policy, input, {
+        records: tx.since(decisionHistoryStart(now, this.policy.duplicateWindowSeconds)),
+        now,
+        lifetime: tx,
+      });
       const ok = d.action === "allow" || (d.action === "approve" && approved);
       if (!ok) return d;
       const rec: SpendRecord = {
