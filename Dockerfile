@@ -8,6 +8,8 @@ COPY tsconfig.json tsconfig.build.json vitest.config.ts ./
 COPY src ./src
 COPY examples ./examples
 COPY test ./test
+COPY attacks ./attacks
+COPY tools/security-mutations.mjs ./tools/security-mutations.mjs
 
 # `docker build --target test .` runs typecheck + the full suite and fails the build if anything breaks.
 FROM base AS test

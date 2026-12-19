@@ -7,6 +7,11 @@ services:
   test:
     build: { context: ., target: base }
     command: sh -c "npm run typecheck && npm test"
+  acceptance:
+    build: { context: ., target: base }
+    command: sh -c "npm run typecheck && npm run build && npm run coverage && npm run attacks && npm run test:security-mutations"
+    # Offline after building/installing the image; loopback mock servers are permitted, chains are not reachable.
+    network_mode: none
   mock-server:
     build: { context: ., target: base }
     command: npx tsx examples/mock-x402-server.ts

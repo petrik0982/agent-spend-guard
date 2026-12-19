@@ -14,6 +14,7 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 - A failure before signing released the OLDEST pending payment with the same URL, payee and amount, even one that was already signed and waiting for its receipt. That signature could still be spent, yet its budget was freed. Found by the new property tests; now only an unsigned reservation is released. Also: refusal messages no longer throw on typed data whose `primaryType` is an object without a prototype.
 
 ### Added
+- Offline Docker Compose `acceptance` service: typecheck, build, coverage floors, mock attack table and targeted mutations with no external network after image build.
 - Focused security mutation gate: eight isolated deliberate regressions must fail their named assertions; separately keep Stryker for overall module scores.
 - Signer `GET /readyz` reports 503 when halted or the stop state cannot be read, without exposing details. `/healthz` remains a liveness probe. Reject invalid request/auth bounds and reject `listen()` on bind errors.
 - Mutation round: `src/money.ts` 78.4 → 91.9 %, `src/audit.ts` → 84 % (see docs/MUTATION-LEDGER.md).
