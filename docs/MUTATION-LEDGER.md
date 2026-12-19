@@ -83,3 +83,20 @@ The second independent audit measured `money.ts` 78.4 %, `audit.ts` 74.0 % (and 
 
 All survivors were read one by one; the ones that were behaviour (canonical form, key length, verdict lines, boundary of rotation,
 names of repaired files, 10 000-entry cap, long lines, `verifyRotated` reasons) are pinned in `test/audit-mutants.test.ts`.
+### `src/guard.ts` (second audit: 65.7 %; measured 66.9 % on 2026-12-19 with 191 survivors; after this round 85.5 %)
+
+New tests: `test/guard-redirects.test.ts` (every redirect status and method, the 5-hop limit, trusted origins, the older
+`x-payment` header) and `test/guard-mutants.test.ts` (stats, halt/resume, kill switch, the lifetime of a reservation, the approval
+race, what receipts may write into the log, the facts stored with a signature, which records `reconcile` asks about, the edges of
+the queue of unanswered payments).
+
+Remaining survivors, by kind:
+- **Defence in depth that cannot be seen from one process**: the budget check inside the reservation (`ok = ...`, lines 345-347)
+  repeats the one made a moment earlier by `decide`. Between the two there is no `await`, so another payment in the same process
+  cannot get in; the case it exists for is a second PROCESS on the same SQLite file, which `multiprocess.test.ts` exercises but
+  Stryker's per-test coverage cannot attribute. Left in place on purpose.
+- **Bookkeeping clean-up** (`signedIds.delete`, `pending.delete` on an empty queue, `byNonce.delete`): a missed clean-up leaks a few
+  bytes, it does not change a decision. The memory-growth test (`does not grow when responses never arrive`) bounds the total.
+- **Message and label text** of internal fallbacks (`"UNKNOWN"`, `"not allowed"`, the console warning, the default `onAuditFailure`).
+- **Three `url: ""` / `""` fallbacks** that only matter for malformed hooks input.
+- `finally { clearTimeout }` of the approval timer: a leaked timer is not seen by a short test.
