@@ -90,6 +90,11 @@ function check(store: SqliteStore, now: number) {
         if (r.state !== "failed" && r.createdAt > now - 60_000) minute++;
       }
       expect(tx.signerExposure!(NETWORK, ASSET, now, agent)).toEqual({ signed, outstanding, daily, lifetime });
+      if (agent !== undefined) {
+        const count = mine.filter((r) => r.state === "signing" || r.state === "ambiguous").length;
+        expect(tx.signerOutstandingAtLeast!(agent, Math.max(1, count))).toBe(count > 0);
+        expect(tx.signerOutstandingAtLeast!(agent, count + 1)).toBe(false);
+      }
       const metrics = tx.signerMetrics!(policy, input, now, agent);
       expect([metrics.daily(), metrics.total(), metrics.globalDailyUsd(), metrics.lastMinute()]).toEqual([daily, lifetime, usd, minute]);
       const legacy = mine.map((r) => ({ ...r, ...(r.state === "signed" ? { expiresAt: Number.MAX_SAFE_INTEGER } : {}) }));
@@ -153,7 +158,7 @@ describe("exact SQLite signer projection", () => {
       s.close();
       const db = new DatabaseSync(path);
       db.exec(
-        "DROP TABLE signer_totals; DROP INDEX spends_signer_scope; DROP INDEX spends_signer_agent; DROP INDEX spends_host_created; DROP INDEX spends_duplicate; PRAGMA user_version=3",
+        "DROP TRIGGER financial_spend_insert; DROP TRIGGER financial_spend_update; DROP TRIGGER financial_spend_delete; DROP TRIGGER financial_flag_insert; DROP TRIGGER financial_flag_update; DROP TRIGGER financial_flag_delete; DROP TABLE financial_outbox; DROP TABLE financial_outbox_state; DROP INDEX spends_unresolved_agent; DROP TABLE signer_totals; DROP INDEX spends_signer_scope; DROP INDEX spends_signer_agent; DROP INDEX spends_host_created; DROP INDEX spends_duplicate; PRAGMA user_version=3",
       );
       db.close();
       s = new SqliteStore(path);
@@ -175,4 +180,32 @@ describe("exact SQLite signer projection", () => {
       s.close();
     }
   });
+});
+
+it("migrates a v5 ledger with an enabled outbox without losing unresolved exposure or queued events", () => {
+  const dir = mkdtempSync(join(tmpdir(), "asg-v5-pending-"));
+  const path = join(dir, "ledger.db");
+  try {
+    let s = new SqliteStore(path);
+    const stream = s.financialOutbox().enable();
+    s.atomically((tx) => {
+      tx.insert(row("a", { state: "ambiguous", amount: "900719925474099312345", createdAt: NOW - 3 * DAY }));
+      tx.insert(row("b", { state: "signing", host: "b" }));
+    });
+    const queued = s.financialOutbox().peek();
+    s.close();
+    const db = new DatabaseSync(path);
+    db.exec("DELETE FROM signer_totals WHERE state IN ('signing','ambiguous'); DROP INDEX spends_unresolved_agent; PRAGMA user_version=5");
+    db.close();
+    s = new SqliteStore(path);
+    try {
+      check(s, NOW);
+      expect(s.financialOutbox().enable()).toBe(stream);
+      expect(s.financialOutbox().peek()).toEqual(queued);
+    } finally {
+      s.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -471,7 +471,8 @@ export class SignerService {
       const maxOutstanding = this.opts.maxOutstandingPerAgent ?? (this.production ? 16 : undefined);
       if (
         maxOutstanding !== undefined &&
-        (tx.outstanding?.() ?? tx.since(0).filter(isOutstanding)).filter((r) => r.host === agentId).length >= maxOutstanding
+        (tx.signerOutstandingAtLeast?.(agentId, maxOutstanding) ??
+          (tx.outstanding?.() ?? tx.since(0).filter(isOutstanding)).filter((r) => r.host === agentId).length >= maxOutstanding)
       )
         return { code: "OUTSTANDING_LIMIT", message: "too many unresolved signing operations" } as const;
       if (tx.get(p.nonce)) return { code: "NONCE_REUSED", message: "this nonce was already signed" } as const;

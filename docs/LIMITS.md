@@ -68,7 +68,7 @@ What this project does **not** protect against. If one of these matters to you, 
   be spent); the caller sees a 3xx. A redirect that changes a POST into a GET drops the body. Not tested: HTTP/2,
   proxies, a non-Node `fetch`.
 - **SQLite store:** synchronous (a busy database blocks the event loop for up to 5 s) and it relies on `node:sqlite`,
-  which Node still marks experimental. The file carries a schema version (`PRAGMA user_version`, currently 5); a file
+  which Node still marks experimental. The file carries a schema version (`PRAGMA user_version`, currently 6); a file
   from before versions existed is upgraded in place on first open, a file from a newer version is refused. There is no
   downgrade. Records are kept until you call `SqliteStore.prune(olderThanMs)` (minimum 2 days; removes only records whose
   creation and validity both ended before the cut-off, excluding unresolved signing/ambiguous/signed/disputed rows); it is never called for you.

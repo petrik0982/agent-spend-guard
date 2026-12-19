@@ -272,4 +272,4 @@ measured evidence, remaining limitations and migration instructions. Keep policy
 
 ### Latest audit follow-up
 
-See [status and acceptance evidence](docs/AUDIT3-STATUS.md), [SQLite scaling](docs/AUDIT3-SCALING.md), [AWS KMS](docs/AWS-KMS.md) and [offline recovery](docs/RECOVERY.md). Schema v5 is one-way; stop signers and back up before upgrading. Actual external acceptance and independent deployment audit are separate release gates.
+See [status and acceptance evidence](docs/AUDIT3-STATUS.md), [SQLite scaling](docs/AUDIT3-SCALING.md), [AWS KMS](docs/AWS-KMS.md) and [offline recovery](docs/RECOVERY.md). Schema v6 is one-way; stop signers and back up before upgrading. Actual external acceptance and independent deployment audit are separate release gates.

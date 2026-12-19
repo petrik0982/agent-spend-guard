@@ -23,8 +23,9 @@ import type { SpendRecord } from "./types.js";
  *   3  conservative ambiguous reservations
  *   4  indexed exact signer projection
  *   5  opt-in transactional financial outbox
+ *   6  exact unresolved liability projection and bounded per-agent index
  */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const MIN_PRUNE_AGE_MS = 2 * DAY_MS;
 
@@ -39,6 +40,7 @@ export class SqliteStore implements SpendStore {
     get: StatementSync;
     since: StatementSync;
     outstanding: StatementSync;
+    outstandingAtLeast: StatementSync;
     flagGet: StatementSync;
     flagSet: StatementSync;
     flagDel: StatementSync;
@@ -149,6 +151,7 @@ export class SqliteStore implements SpendStore {
       }
       if (v < 4) SignerLedger.migrate(this.db);
       if (v < 5) migrateFinancialOutbox(this.db);
+      if (v < 6) SignerLedger.migrateOutstanding(this.db);
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       this.db.exec("COMMIT");
     } catch (e) {
@@ -177,6 +180,7 @@ export class SqliteStore implements SpendStore {
       payeeGet: p("SELECT 1 AS x FROM payees WHERE pay_to=?"),
       get: p("SELECT * FROM spends WHERE id=?"),
       outstanding: p("SELECT * FROM spends WHERE state IN ('signing','ambiguous')"),
+      outstandingAtLeast: p("SELECT count(*) AS n FROM (SELECT 1 FROM spends WHERE host=? AND state IN ('signing','ambiguous') LIMIT ?)"),
       since: p("SELECT * FROM spends WHERE created_at>=? ORDER BY created_at"),
       flagGet: p("SELECT value FROM flags WHERE key=?"),
       flagSet: p("INSERT INTO flags(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"),
@@ -334,6 +338,7 @@ export class SqliteStore implements SpendStore {
         return r ? this.row(r) : undefined;
       },
       outstanding: () => this.q.outstanding.all().map((r) => this.row(r)),
+      signerOutstandingAtLeast: (agent, limit) => Number(this.q.outstandingAtLeast.get(agent, limit)?.n) >= limit,
       since: (ms) => this.q.since.all(ms).map((r) => this.row(r)),
     };
     db.exec(readOnly ? "BEGIN" : "BEGIN IMMEDIATE");

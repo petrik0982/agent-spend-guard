@@ -11,6 +11,7 @@ export interface SignerExposure {
 export interface StoreTx {
   /** Optional indexed signer-only read model; all methods must use the enclosing transaction snapshot. */
   signerMetrics?(policy: ResolvedPolicy, input: PaymentInput, now: number, agent?: string): HistoryMetrics;
+  signerOutstandingAtLeast?(agent: string, limit: number): boolean;
   signerExposure?(network: string, asset: string, now: number, agent?: string): SignerExposure;
   insert(r: SpendRecord): void;
   update(

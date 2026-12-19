@@ -2,7 +2,7 @@ name: scale qualification
 
 on:
   push:
-    branches: ["petrik0982/audit3/release-p10-*"]
+    branches: ["petrik0982/audit3/release-p10-*", "petrik0982/audit3/release-p18-*"]
   workflow_dispatch:
 
 permissions:
@@ -41,6 +41,19 @@ jobs:
           set -euo pipefail
           mkdir -p reports
           node tools/benchmark.mjs | tee reports/stress.jsonl
+      - name: sustained unresolved-heavy scale campaign
+        env:
+          ASG_BENCH_ROWS: "1000000"
+          ASG_BENCH_RUNS: "1000"
+          ASG_BENCH_AGENTS: "100"
+          ASG_BENCH_CONCURRENCY: "10"
+          ASG_BENCH_STORES: sqlite
+          ASG_BENCH_PROFILE: mixed
+          ASG_BENCH_AUDIT: "1"
+          ASG_BENCH_PENDING_EVERY: "2"
+        run: |
+          set -euo pipefail
+          node tools/benchmark.mjs | tee reports/stress-pending.jsonl
       - name: measured anchored disaster-recovery drill
         env:
           ASG_RECOVERY_ROWS: "1000000"

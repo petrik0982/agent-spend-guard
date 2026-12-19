@@ -123,3 +123,29 @@ anchored recovery on the mounted disk: 1,000,001 rows restored, backup 41.306 s,
 time to verified halted state 17.073 s after source deletion, backup ~729 MiB; zero missing rows at
 the pinned head, stale head refused. These measurements are not production SLOs and do not prove
 zero post-checkpoint RPO. The 1,000-sample CI and owner/staging campaign remain required.
+
+### P16 unresolved-heavy ledger
+
+Schema 6 stores exact lifetime-only totals for signing/ambiguous liabilities in the transaction that
+changes the source row. Exposure no longer scans every unresolved row. An indexed bounded count
+checks the per-agent outstanding cap without materializing other agents' records. The source oracle
+still evaluates all states, including unknown outcomes from days before the current window, arbitrary
+precision amounts, state transitions and rollback. The per-payment rounding path for assets with
+more than six decimals still needs source-row information; this is not a distributed store.
+
+The same benchmark can specifically seed a high unresolved inventory:
+```sh
+npm run build
+ASG_BENCH_ROWS=1000000 ASG_BENCH_RUNS=1000 ASG_BENCH_AGENTS=100 \
+ASG_BENCH_CONCURRENCY=10 ASG_BENCH_STORES=sqlite ASG_BENCH_PROFILE=mixed \
+ASG_BENCH_AUDIT=1 ASG_BENCH_PENDING_EVERY=2 node tools/benchmark.mjs
+```
+
+This is a synthetic failure stress profile, not a recommended production configuration; the cap is
+deliberately non-binding during benchmarking. Existing exact mixed campaign remains unchanged.
+Use `node tools/scale-slo.mjs stress.jsonl operator-slo.json` with explicit
+`maxP99Ms`, `minAdmissionsPerSec`, `maxDiskBytes`, `maxRssBytes`,
+`minHistoryRows`, `minSamples` positive values. Set limits for the deployed workload before the
+test; changing them after failure is not qualification. CI reports metrics but does not claim your
+production SLO. Local SQLite is one writer authority, not horizontal consensus; a distributed backend
+requires a separately reviewed atomic admission, nonce, halt, failover and recovery contract.

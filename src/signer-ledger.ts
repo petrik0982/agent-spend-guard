@@ -8,6 +8,7 @@ import type { PaymentInput, SpendRecord } from "./types.js";
 const HOUR = 3_600_000;
 const FOREVER = Number.MIN_SAFE_INTEGER;
 const projected = (state: string) => state === "signed" || state === "settled";
+const unresolved = (state: string) => state === "signing" || state === "ambiguous";
 type AmountRow = { amount: string; state: string; n?: number };
 const sum = (rows: Iterable<AmountRow>) => {
   let signed = 0n,
@@ -65,10 +66,31 @@ export class SignerLedger {
       );
     }
   }
+  /** v6: exact lifetime-only unresolved exposure plus an index for bounded per-agent checks. */
+  static migrateOutstanding(db: DatabaseSync) {
+    db.exec("CREATE INDEX spends_unresolved_agent ON spends(host) WHERE state IN ('signing','ambiguous')");
+    const ledger = new SignerLedger(db);
+    for (const r of prepareSql(
+      db,
+      "SELECT network,asset,host,state,amount,created_at FROM spends WHERE state IN ('signing','ambiguous')",
+    ).iterate()) {
+      ledger.change(
+        {
+          network: String(r.network),
+          asset: String(r.asset),
+          host: String(r.host),
+          state: String(r.state) as SpendRecord["state"],
+          amount: String(r.amount),
+          createdAt: Number(r.created_at),
+        },
+        1n,
+      );
+    }
+  }
   change(r: Pick<SpendRecord, "network" | "asset" | "host" | "state" | "amount" | "createdAt">, direction: bigint) {
-    if (!projected(r.state)) return;
+    if (!projected(r.state) && !unresolved(r.state)) return;
     if (!Number.isFinite(r.createdAt)) throw new Error("invalid projected spend timestamp");
-    for (const bucket of [FOREVER, Math.floor(r.createdAt / HOUR)]) {
+    for (const bucket of unresolved(r.state) ? [FOREVER] : [FOREVER, Math.floor(r.createdAt / HOUR)]) {
       const key = [r.network, r.asset.toLowerCase(), r.host, r.state, bucket] as const;
       const old = this.read.get(...key) as { amount: string } | undefined;
       const next = BigInt(old?.amount ?? "0") + direction * BigInt(r.amount);
@@ -90,14 +112,11 @@ export class SignerLedger {
     const boundary = Math.floor(cutoff / HOUR);
     const scope = agent === undefined ? "" : " AND host=?";
     const args = agent === undefined ? [] : [agent];
-    const totals = (clause: string, bound: number) =>
+    const totals = (clause: string, bound: number, states = "('signed','settled')") =>
       sum(
-        this.statement("SELECT amount,state FROM signer_totals WHERE network=? AND asset=? AND " + clause + scope).iterate(
-          network,
-          asset,
-          bound,
-          ...args,
-        ) as Iterable<AmountRow>,
+        this.statement(
+          "SELECT amount,state FROM signer_totals WHERE network=? AND asset=? AND state IN " + states + " AND " + clause + scope,
+        ).iterate(network, asset, bound, ...args) as Iterable<AmountRow>,
       );
     const whole = totals("bucket>?", Math.max(boundary, FOREVER));
     const forever = totals("bucket=?", FOREVER);
@@ -114,16 +133,15 @@ export class SignerLedger {
     );
     const bucket = early ? totals("bucket=?", boundary) : undefined;
     const edge = bucket ? { signed: bucket.signed - edgeRows.signed, settled: bucket.settled - edgeRows.settled } : edgeRows;
-    let outstanding = 0n,
-      expiringDaily = 0n,
+    const outstanding = totals("bucket=?", FOREVER, "('signing','ambiguous')").settled;
+    let expiringDaily = 0n,
       expiringTotal = 0n;
     for (const r of this.statement(
-      "SELECT amount,state,created_at,expires_at FROM spends WHERE network=? AND lower(asset)=? AND state IN ('signing','ambiguous','reserved','disputed')" +
+      "SELECT amount,state,created_at,expires_at FROM spends WHERE network=? AND lower(asset)=? AND state IN ('reserved','disputed')" +
         scope,
     ).iterate(network, asset, ...args)) {
       const amount = BigInt(String(r.amount));
-      if (r.state === "signing" || r.state === "ambiguous") outstanding += amount;
-      else if (now < Number(r.expires_at)) {
+      if (now < Number(r.expires_at)) {
         expiringTotal += amount;
         if (Number(r.created_at) > cutoff) expiringDaily += amount;
       }
@@ -147,7 +165,17 @@ export class SignerLedger {
       total: () => exposure().lifetime,
       globalDailyUsd: () =>
         policy.assets.reduce((total, a) => {
-          if (a.decimals <= 6) return total + toUsdMicro(this.exposure(a.network, a.asset, now, agent).daily, a.decimals);
+          if (a.decimals <= 6)
+            return (
+              total +
+              toUsdMicro(
+                (a.network === input.network && a.asset.toLowerCase() === asset
+                  ? exposure()
+                  : this.exposure(a.network, a.asset, now, agent)
+                ).daily,
+                a.decimals,
+              )
+            );
           // Rounding UP is per payment, not per bucket: preserve exact semantics for high-precision assets.
           for (const r of this.statement(
             "SELECT amount,count(*) AS n FROM spends WHERE network=? AND lower(asset)=? AND (state IN ('signing','ambiguous') OR (created_at>? AND (state IN ('signed','settled') OR (state IN ('reserved','disputed') AND expires_at>?))))" +

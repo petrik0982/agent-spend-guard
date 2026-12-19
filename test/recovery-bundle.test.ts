@@ -262,7 +262,7 @@ it("refuses an abandoned writer, a missing projection row, and inconsistent ledg
     try {
       db.exec("PRAGMA user_version=3");
       expect(() => createSignerBackup(f.path, f.audit, dest, key)).toThrow("schema v4");
-      db.exec("PRAGMA user_version=4");
+      db.exec("PRAGMA user_version=6");
       db.exec("UPDATE flags SET value='false' WHERE key='signerProduction'");
       expect(() => createSignerBackup(f.path, f.audit, dest, key)).toThrow("strict-profile");
       db.exec("UPDATE flags SET value='true' WHERE key='signerProduction'");

@@ -22,3 +22,5 @@ SQLite migration transactions are atomic but physical failures must be tested on
 Schema 5 adds an initially inactive transactional financial outbox. A v4 backup remains readable
 by the recovery verifier; open the restored copy with the new binary to migrate it. Older software
 refuses schema 5. See [financial outbox](FINANCIAL-OUTBOX.md).
+
+Schema 6 rebuilds exact unresolved liability totals from retained signing/ambiguous records and adds a bounded per-agent lookup index. It preserves the v5 outbox stream and cursor. v4–v6 backups remain verifiable with their original schema; upgrade only a stopped, verified copy.

@@ -24,6 +24,9 @@ const profile = process.env.ASG_BENCH_PROFILE ?? "baseline";
 if (!["baseline", "distributed", "boundary", "mixed"].includes(profile)) throw new Error("invalid ASG_BENCH_PROFILE");
 const audit = process.env.ASG_BENCH_AUDIT === "1";
 const mixed = profile === "mixed";
+const pendingEvery = process.env.ASG_BENCH_PENDING_EVERY === undefined ? 0 : bound("ASG_BENCH_PENDING_EVERY", 1, 1_000_000);
+const seededPending = (i) => pendingEvery > 0 && i < rows && i % pendingEvery === 0;
+if (pendingEvery && !mixed) throw new Error("pending seed requires mixed profile");
 const providerMs = mixed ? bound("ASG_BENCH_PROVIDER_MS", 3, 1000) : 0;
 // High-cardinality decimal TEXT amounts, including values above Number.MAX_SAFE_INTEGER.
 const amountAt = (i) => (mixed ? 9007199254740993n + 17n * BigInt(i) : 1n);
@@ -101,7 +104,7 @@ for (const kind of storeKinds) {
             id: nonce(i),
             createdAt,
             expiresAt: createdAt + 60_000,
-            state: "signed",
+            state: seededPending(i) ? "ambiguous" : "signed",
             network: "eip155:84532",
             asset,
             amount: String(amountAt(i)),
@@ -136,6 +139,7 @@ for (const kind of storeKinds) {
         Array.from({ length: agents }, (_, i) => ["a" + i, { tokenSha256: sha256Hex("benchmark-agent-" + i), policy }]),
       ),
       walletPolicy: policy,
+      ...(pendingEvery ? { maxOutstandingPerAgent: rows + runs + 1 } : {}),
       ...(audit ? { auditPath: join(dir, "audit.jsonl"), auditKey: "benchmark-only".repeat(3) } : {}),
     };
     const service = new SignerService(serviceOptions);
@@ -191,7 +195,8 @@ for (const kind of storeKinds) {
       expectedOutstanding = 0n,
       expectedFailures = 0;
     for (let i = 0; i < rows + runs; i++) {
-      if (i >= rows || timestamp(i) > now - day) expectedDaily += amountAt(i);
+      if (i >= rows || seededPending(i) || timestamp(i) > now - day) expectedDaily += amountAt(i);
+      if (seededPending(i)) expectedOutstanding += amountAt(i);
       if (i >= rows && fails(i - rows)) {
         expectedOutstanding += amountAt(i);
         expectedFailures++;
@@ -231,6 +236,7 @@ for (const kind of storeKinds) {
         arch: arch(),
         logicalCpus: cpus().length,
         historyRows: rows,
+        pendingEvery,
         profile,
         audit,
         providerMs,

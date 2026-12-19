@@ -90,14 +90,15 @@ function readHead(path: string, auditKey: string, expected: RecoveryHead) {
 }
 
 /** Offline cross-check against the authoritative rows, independent of online projection code. */
-function verifyProjection(db: DatabaseSync) {
+function verifyProjection(db: DatabaseSync, version: number) {
   const sums = new Map<string, bigint>();
-  for (const r of db
-    .prepare("SELECT network,asset,host,state,created_at,amount FROM spends WHERE state IN ('signed','settled')")
-    .iterate()) {
+  const states = version >= 6 ? "('signed','settled','signing','ambiguous')" : "('signed','settled')";
+  for (const r of db.prepare("SELECT network,asset,host,state,created_at,amount FROM spends WHERE state IN " + states).iterate()) {
     const amount = BigInt(String(r.amount));
     if (amount < 0n) throw new Error("negative source amount");
-    for (const b of [Number.MIN_SAFE_INTEGER, Math.floor(Number(r.created_at) / 3_600_000)]) {
+    for (const b of r.state === "signing" || r.state === "ambiguous"
+      ? [Number.MIN_SAFE_INTEGER]
+      : [Number.MIN_SAFE_INTEGER, Math.floor(Number(r.created_at) / 3_600_000)]) {
       const k = JSON.stringify([r.network, String(r.asset).toLowerCase(), r.host, r.state, b]);
       sums.set(k, (sums.get(k) ?? 0n) + amount);
     }
@@ -113,7 +114,7 @@ function inspect(path: string) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     const version = db.prepare("PRAGMA user_version").get()?.user_version;
-    if (version !== 4 && version !== 5) throw new Error("backup requires schema v4 or v5");
+    if (version !== 4 && version !== 5 && version !== 6) throw new Error("backup requires schema v4, v5 or v6");
     if (
       db
         .prepare("PRAGMA integrity_check")
@@ -132,7 +133,7 @@ function inspect(path: string) {
       throw new Error("backup requires a halted strict-profile signer");
     const saved = flag("auditCheckpoint");
     if (typeof saved !== "string") throw new Error("ledger lacks audit checkpoint");
-    verifyProjection(db);
+    verifyProjection(db, version);
     return { wallet, head: head(JSON.parse(saved)) };
   } finally {
     db.close();
