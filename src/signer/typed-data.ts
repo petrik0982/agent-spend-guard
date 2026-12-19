@@ -63,12 +63,19 @@ function uint(v: unknown, field: string): bigint {
   return n;
 }
 
+/** A value for an error message. String() throws on objects without a prototype and on symbols; an error path must not. */
+function shown(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint" || v === null || v === undefined) return String(v);
+  return `[${typeof v}]`; // objects (also without a prototype), functions and symbols: String() could throw on them
+}
+
 export function parseTransferAuthorization(td: unknown): ParsedAuthorization {
   if (!isObj(td)) throw new SignerDenied("BAD_TYPED_DATA", "typed data must be an object", 400);
   if (td.primaryType !== "TransferWithAuthorization") {
     throw new SignerDenied(
       "TYPE_NOT_ALLOWED",
-      `only TransferWithAuthorization may be signed, not ${JSON.stringify(String(td.primaryType)).slice(0, 60)}`,
+      `only TransferWithAuthorization may be signed, not ${JSON.stringify(shown(td.primaryType)).slice(0, 60)}`,
     );
   }
   const types = td.types;
