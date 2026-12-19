@@ -20,17 +20,16 @@ const d = files ? describe : describe.skip;
 
 d("tracked files", () => {
   it("contain no generated output (coverage, reports, mutation scratch, build, dependencies)", () => {
-    const bad = files!
-      .filter((f) => !f.endsWith(".example"))
-      .filter((f) => /^(coverage|reports|dist|node_modules|tools\/node_modules|\.stryker-tmp)\//.test(f));
+    const bad = files!.filter((f) => /^(coverage|reports|dist|node_modules|tools\/node_modules|\.stryker-tmp)\//.test(f));
     expect(bad).toEqual([]);
   });
   it("contain no env or key files, no signer data, no database or audit files", () => {
     const bad = files!.filter(
       (f) =>
-        /(^|\/)\.(signer|agent|admin)?\.?env(\..*)?$/.test(f) ||
-        /^signer-data\//.test(f) ||
-        (/\.(db|sqlite|jsonl|pem|key)$/.test(f) && !f.startsWith("test/fixtures/tls/")),
+        !f.endsWith(".example") &&
+        (/(^|\/)\.(signer|agent|admin)?\.?env(\..*)?$/.test(f) ||
+          /^signer-data\//.test(f) ||
+          (/\.(db|sqlite|jsonl|pem|key)$/.test(f) && !f.startsWith("test/fixtures/tls/"))),
     );
     expect(bad).toEqual([]);
   });
