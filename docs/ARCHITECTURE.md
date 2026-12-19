@@ -88,3 +88,13 @@ Any change that breaks one of these is rejected.
 Policy resolution checks runtime types as well as known keys. The resolved policy owns and freezes its arrays and asset rules; neither modifying the original configuration nor modifying the exposed snapshot is a supported hot-reload mechanism. See `test/policy-runtime.test.ts`.
 
 For precise scoped guarantees and remaining lifecycle gaps, use [INVARIANTS.md](INVARIANTS.md). The operator probes and recovery steps are in [OPERATIONS.md](OPERATIONS.md).
+
+### P17 signer lifecycle boundaries
+
+The signing orchestration now calls a synchronous `reserveAuthorization` (atomic profile, epoch,
+clock, quota, nonce and wallet/agent admission) and an asynchronous `callProvider` (deadline and
+strict signature recovery). The enclosing signing lifecycle alone performs write-ahead audit,
+reservation completion, ambiguous failure retention, post-sign confirmation and epoch fencing.
+No public signature API, policy order, or store transaction boundary is changed. Provider and
+audit orchestration are deliberately not separate microservices. The existing generated schedules
+and independent signer contract verify observable behavior after this extraction.

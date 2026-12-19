@@ -413,41 +413,14 @@ export class SignerService {
     }
   }
 
-  private async signInner(agentId: string, raw: unknown, ctx: RequestContext): Promise<`0x${string}`> {
-    const pol = this.policies.get(agentId);
-    if (!pol) throw new SignerDenied("UNKNOWN_AGENT", "unknown agent", 401);
-    const halted = this.haltedReason();
-    if (halted !== undefined) throw new SignerDenied("HALTED", `signing is halted: ${halted}`);
-
-    const p = parseTransferAuthorization(raw);
-    if (p.from !== this.address.toLowerCase()) throw new SignerDenied("FROM_MISMATCH", "authorization is not from this signer's address");
-
-    for (const policy of [pol, this.walletPolicy]) {
-      const asset = policy?.assets.find((a) => a.network === p.network && a.asset === p.asset);
-      if (
-        asset?.domainName !== undefined &&
-        (p.typedData.domain.name !== asset.domainName || p.typedData.domain.version !== asset.domainVersion)
-      )
-        throw new SignerDenied("DOMAIN_MISMATCH", "authorization domain does not match the asset registry");
-    }
-    const nowMs = this.now();
-    const nowSec = BigInt(Math.floor(nowMs / 1000));
-    if (p.validBefore <= nowSec) throw new SignerDenied("EXPIRED", "authorization is already expired");
-    const skew = BigInt(this.opts.maxValidAfterSkewSeconds ?? 60);
-    if (p.validAfter > nowSec + skew) throw new SignerDenied("VALID_AFTER_FUTURE", "validAfter is too far in the future");
-    if (p.validAfter >= p.validBefore) throw new SignerDenied("TIMEOUT_INVALID", "authorization validity interval is empty");
-    const validitySeconds = Number(p.validBefore - nowSec);
-
-    const input: PaymentInput = {
-      url: "https://signer.invalid/",
-      network: p.network,
-      asset: p.asset,
-      amount: p.value.toString(),
-      payTo: p.to,
-      scheme: "exact",
-      maxTimeoutSeconds: validitySeconds,
-    };
-
+  /** Atomic admission; this method neither calls the provider nor delivers audit events. */
+  private reserveAuthorization(
+    agentId: string,
+    pol: ResolvedPolicy,
+    p: ReturnType<typeof parseTransferAuthorization>,
+    input: PaymentInput,
+    nowMs: number,
+  ): string {
     let epoch = "";
     const outcome = this.store.atomically((tx) => {
       if (!this.profileMatches() || this.store.getFlag("walletPolicyFingerprint") !== this.walletFingerprint)
@@ -513,6 +486,75 @@ export class SignerService {
       return undefined;
     });
     if (outcome) throw new SignerDenied(outcome.code, outcome.message);
+    return epoch;
+  }
+
+  /** External deadline and signature validation; caller alone owns financial/audit lifecycle. */
+  private async callProvider(p: ReturnType<typeof parseTransferAuthorization>): Promise<`0x${string}`> {
+    let signature: `0x${string}`;
+    const pending = this.opts.account.signTypedData(p.typedData);
+    const timeout = this.opts.providerTimeoutMs ?? (this.production ? 5000 : undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      signature =
+        timeout === undefined
+          ? await pending
+          : await Promise.race([
+              pending,
+              new Promise<never>((_resolve, reject) => {
+                timer = setTimeout(() => reject(new Error("provider deadline exceeded")), timeout);
+              }),
+            ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (this.production) {
+      const { recoverTypedDataAddress } = await import("viem");
+      if (
+        !/^0x[0-9a-fA-F]{130}$/.test(signature) ||
+        (await recoverTypedDataAddress({ ...p.typedData, signature })).toLowerCase() !== this.address.toLowerCase()
+      )
+        throw new Error("provider returned invalid signature");
+    }
+    return signature;
+  }
+
+  private async signInner(agentId: string, raw: unknown, ctx: RequestContext): Promise<`0x${string}`> {
+    const pol = this.policies.get(agentId);
+    if (!pol) throw new SignerDenied("UNKNOWN_AGENT", "unknown agent", 401);
+    const halted = this.haltedReason();
+    if (halted !== undefined) throw new SignerDenied("HALTED", `signing is halted: ${halted}`);
+
+    const p = parseTransferAuthorization(raw);
+    if (p.from !== this.address.toLowerCase()) throw new SignerDenied("FROM_MISMATCH", "authorization is not from this signer's address");
+
+    for (const policy of [pol, this.walletPolicy]) {
+      const asset = policy?.assets.find((a) => a.network === p.network && a.asset === p.asset);
+      if (
+        asset?.domainName !== undefined &&
+        (p.typedData.domain.name !== asset.domainName || p.typedData.domain.version !== asset.domainVersion)
+      )
+        throw new SignerDenied("DOMAIN_MISMATCH", "authorization domain does not match the asset registry");
+    }
+    const nowMs = this.now();
+    const nowSec = BigInt(Math.floor(nowMs / 1000));
+    if (p.validBefore <= nowSec) throw new SignerDenied("EXPIRED", "authorization is already expired");
+    const skew = BigInt(this.opts.maxValidAfterSkewSeconds ?? 60);
+    if (p.validAfter > nowSec + skew) throw new SignerDenied("VALID_AFTER_FUTURE", "validAfter is too far in the future");
+    if (p.validAfter >= p.validBefore) throw new SignerDenied("TIMEOUT_INVALID", "authorization validity interval is empty");
+    const validitySeconds = Number(p.validBefore - nowSec);
+
+    const input: PaymentInput = {
+      url: "https://signer.invalid/",
+      network: p.network,
+      asset: p.asset,
+      amount: p.value.toString(),
+      payTo: p.to,
+      scheme: "exact",
+      maxTimeoutSeconds: validitySeconds,
+    };
+
+    const epoch = this.reserveAuthorization(agentId, pol, p, input, nowMs);
 
     const detail = {
       ...ctx,
@@ -547,30 +589,7 @@ export class SignerService {
 
     let signature: `0x${string}`;
     try {
-      const pending = this.opts.account.signTypedData(p.typedData);
-      const timeout = this.opts.providerTimeoutMs ?? (this.production ? 5000 : undefined);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        signature =
-          timeout === undefined
-            ? await pending
-            : await Promise.race([
-                pending,
-                new Promise<never>((_resolve, reject) => {
-                  timer = setTimeout(() => reject(new Error("provider deadline exceeded")), timeout);
-                }),
-              ]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-      if (this.production) {
-        const { recoverTypedDataAddress } = await import("viem");
-        if (
-          !/^0x[0-9a-fA-F]{130}$/.test(signature) ||
-          (await recoverTypedDataAddress({ ...p.typedData, signature })).toLowerCase() !== this.address.toLowerCase()
-        )
-          throw new Error("provider returned invalid signature");
-      }
+      signature = await this.callProvider(p);
     } catch (e) {
       const ambiguous =
         (this.opts.keyProtection === "external" || this.opts.providerTimeoutMs !== undefined) && !(e instanceof DefinitelyNotSignedError);
