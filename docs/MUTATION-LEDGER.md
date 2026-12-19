@@ -271,3 +271,55 @@ A further response-loss test was added after this measurement. The raw report be
 to the local measurement, not the final candidate. Full fresh nine-group CI and survivor
 triage remain open. The targeted campaign detected 37/37 separately, including the new
 transactional outbox, independent observation, mTLS identity and projection checks.
+
+### P18.2: signer projection gate failure and additional invariants
+
+Owner run 50543475777 (P18.1, `119c0512ef85efc8a4c750704fb25adb10839ca5`)
+passed eight of nine Stryker groups. Its signer-projection group actually completed;
+the independent threshold script rejected 118 killed / 148 valid mutants (79.73%,
+22 survived, 8 uncovered, 40 compile errors, no timeouts or runtime errors).
+Compared with the 106 / 130 baseline (81.54%), the valid inventory expanded by 18.
+At the same valid inventory, at least 121 assertion kills are necessary. No threshold,
+mutation inventory rule or production code is changed by this follow-up.
+
+Four deterministic tests complement the existing generated source-ledger oracle:
+
+- scope-isolated candidate exposures and exact wallet aggregation across agents,
+  networks, case-normalized assets and differing token precisions;
+- lifetime-only unresolved projection buckets (including amounts beyond int64),
+  without hourly allocation or projection of failed/reserved states;
+- transaction rollback when a deliberately inconsistent projection would underflow;
+- refusal and rollback of non-finite projected timestamps.
+
+The underflow test uses an intentionally damaged disposable SQLite file. It does not
+claim arbitrary storage tampering is detected or repaired. Six separately injected
+faults were detected: three cache-scope substitutions, hourly allocation of unresolved
+obligations, removal of the underflow check and removal of the timestamp check. These
+are targeted controls, not a full Stryker score. The owner supplied the aggregate
+failed gate output, not the original per-mutant report; original individual statuses
+are not inferred from these controls.
+
+Fresh local Stryker 10.2.0 on Linux x64 / Node v24.24.0, after the four new tests and
+before the final exact-expiry row additions: 188 generated mutants, 126 killed, 15 survived,
+6 uncovered, 40 compile errors, 1 timeout and 0 runtime errors. The unchanged gate
+returned `passed: true`, detected score 85.81%, assertion-killed score 85.14% (148 valid).
+The one timeout is not counted as an assertion kill. This is a local group measurement,
+not a fresh nine-group hosted report on the final commit.
+
+Review of the new report found mutant 117 (`now < expiry` to `now <= expiry`) still
+survived. The mixed-scope oracle now also contains reserved and disputed obligations
+whose expiry equals the observation timestamp: neither may be charged. Replaying
+that exact substitution against the final test in a disposable copy failed the
+financial assertion (86 expected lifetime atomic units vs 126 mutated); the original
+code passed. This extra assertion does not change the measured 85.81/85.14 figures
+above or justify claiming a new full score. The raw local report is preserved as the
+pre-expiry snapshot; the fresh hosted run must measure the final test suite.
+
+The six uncovered mutants lie in `knownPayee`; strict signer configuration rejects
+`approveNewPayees` for agents and the shared wallet because interactive approval is
+not supported. This does not establish correctness of that helper for any future
+caller. Remaining survivors include alternative equivalent-looking partial-hour
+paths, cache and query-bound optimizations, and decimal conversion branches; full
+semantic equivalence has not been established. Performance-contract tests and review
+of the remaining variants belong in continuing assurance, not a fabricated higher
+score. Do not infer original per-mutant outcomes from aggregate owner evidence.

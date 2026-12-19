@@ -87,3 +87,30 @@ calls, verified keyed audit and a halted signer. Preserve that evidence unchange
 The exact-candidate qualification gate still requires evidence on the new SHA;
 no old report may be relabeled. New hosted checks, actual-image smoke, and independently
 reviewed chain/CloudTrail and external staging evidence remain mandatory.
+
+## P18.2 projection mutation follow-up
+
+P18.1 run 50543475777 passed eight groups; signer-projection failed the retained
+81.54% baseline (79.73%, 118 killed of 148 valid mutations). The expanded valid
+inventory is not an excuse to regress the mutation rate. New deterministic tests
+verify financial scope isolation, mixed-precision wallet sums, lifetime-only
+unresolved buckets, underflow rollback, invalid timestamp rejection and strict expiry. See
+[MUTATION-LEDGER.md](MUTATION-LEDGER.md) for the exact gate and scope of the tests.
+
+Local Node 24.24.0/Linux x64: all 847 tests in 51 files passed on the separate
+regression rerun (96.18% statements, 92.89% branches, 97.09% functions, 97.65% lines).
+Typecheck, lint and formatting passed. An earlier concurrent regression and Stryker
+run hit the existing 20-second generated-test limit; the standalone rerun passed
+without changing timeouts or reducing generated cases. No runtime source, dependency
+lock, schema or release gate was changed. Owner Docker and fresh exact-candidate
+CI, including all nine mutation groups, remain required before merge; independent
+review and staging qualification remain release blockers.
+
+The full local projection campaign before the final exact-expiry assertion passed the
+unchanged gate (85.81% detected, 85.14% assertion-killed; 126 killed, 15 survived,
+6 uncovered, 40 compile errors, 1 timeout). An exact replay of surviving mutant 117
+then failed the new expiry equality assertion on the final test. The full local score
+is a pre-expiry snapshot; fresh exact-candidate hosted evidence remains required.
+Final expiry regression: full coverage suite rerun with `--maxWorkers=3` passed all
+847 tests. A default-worker attempt hit the same pre-existing generated test timeout;
+only local worker concurrency was bounded, not the timeout or scenario count.

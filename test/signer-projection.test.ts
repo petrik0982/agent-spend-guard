@@ -209,3 +209,154 @@ it("migrates a v5 ledger with an enabled outbox without losing unresolved exposu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("isolates exact cached exposure by network, asset and agent when summing a mixed-precision wallet", () => {
+  const s = new SqliteStore(":memory:");
+  const a = "0x" + "a".repeat(40),
+    b = "0x" + "b".repeat(40),
+    c = "0x" + "c".repeat(40),
+    otherNetwork = "eip155:1";
+  const rule = (network: string, asset: string, decimals: number) => ({
+    network,
+    asset,
+    decimals,
+    symbol: "TEST",
+    usdPegged: true,
+    maxPerPayment: "1000000",
+    dailyBudget: "1000000",
+    totalBudget: "1000000",
+  });
+  const mixed = resolvePolicy({
+    assets: [rule(NETWORK, a, 6), rule(otherNetwork, a, 6), rule(NETWORK, b, 5), rule(NETWORK, c, 8)],
+    globalDailyBudgetUsd: "1000000",
+  });
+  const uppercase = (asset: string) => "0x" + asset.slice(2).toUpperCase();
+  try {
+    s.atomically((tx) => {
+      for (const r of [
+        row("signed", { asset: uppercase(a), amount: "13" }),
+        row("settled", { asset: a, amount: "7", state: "settled" }),
+        row("open", { asset: a, amount: "11", state: "ambiguous", createdAt: NOW - 3 * DAY, expiresAt: NOW - 1 }),
+        row("reserved", { asset: a, amount: "5", state: "reserved" }),
+        // At the exact expiry instant, neither reservation nor dispute is still charged.
+        row("expired-reservation", { asset: a, amount: "17", state: "reserved", expiresAt: NOW }),
+        row("expired-dispute", { asset: a, amount: "23", state: "disputed", expiresAt: NOW }),
+        row("old", { asset: a, amount: "50", state: "settled", createdAt: NOW - DAY }),
+        row("agent-b", { asset: a, amount: "19", host: "b" }),
+        row("other-network", { network: otherNetwork, asset: a, amount: "31" }),
+        row("other-asset", { asset: b, amount: "2" }),
+        row("fraction1", { asset: c, amount: "1" }),
+        row("fraction2", { asset: c, amount: "1" }),
+        row("not-in-policy", { asset: ASSET, amount: "10000" }),
+      ])
+        tx.insert(r);
+      expect(tx.signerExposure!(NETWORK, uppercase(a), NOW, "a")).toEqual({
+        daily: 36n,
+        lifetime: 86n,
+        outstanding: 11n,
+        signed: 13n,
+      });
+      // Hand-computed oracle in micro-USDC: 36 + 31 + 20 + ceil(.01) + ceil(.01).
+      // The wallet has another 19; do not substitute the candidate's daily exposure for another asset or chain.
+      for (const { network, asset } of mixed.assets) {
+        const candidate = { ...input, network, asset: uppercase(asset) };
+        expect(tx.signerMetrics!(mixed, candidate, NOW, "a").globalDailyUsd()).toBe(89n);
+        expect(tx.signerMetrics!(mixed, candidate, NOW).globalDailyUsd()).toBe(108n);
+        expect(tx.signerMetrics!(mixed, candidate, NOW, "b").globalDailyUsd()).toBe(19n);
+      }
+    });
+  } finally {
+    s.close();
+  }
+});
+
+it("keeps unresolved obligations in a single exact lifetime bucket and does not allocate hourly projection rows", () => {
+  const dir = mkdtempSync(join(tmpdir(), "asg-projection-buckets-"));
+  const path = join(dir, "ledger.db");
+  try {
+    const s = new SqliteStore(path);
+    try {
+      s.atomically((tx) => {
+        tx.insert(row("old-signed", { amount: "17", createdAt: NOW - 3 * DAY }));
+        tx.insert(row("a1", { state: "signing", host: "a", amount: "900719925474099300001", createdAt: NOW - HOUR }));
+        tx.insert(row("a2", { state: "signing", host: "a", amount: "900719925474099300002", createdAt: NOW }));
+        tx.insert(row("b1", { state: "ambiguous", host: "b", amount: "7", createdAt: NOW - 3 * DAY }));
+        tx.insert(row("not-open", { state: "reserved", amount: "12345" }));
+        tx.insert(row("not-charged", { state: "failed", amount: "12345" }));
+      });
+    } finally {
+      s.close();
+    }
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      const rows = db
+        .prepare("SELECT host,state,bucket,amount FROM signer_totals WHERE state IN ('signing','ambiguous') ORDER BY host,state,bucket")
+        .all();
+      expect(rows).toEqual([
+        { host: "a", state: "signing", bucket: Number.MIN_SAFE_INTEGER, amount: "1801439850948198600003" },
+        { host: "b", state: "ambiguous", bucket: Number.MIN_SAFE_INTEGER, amount: "7" },
+      ]);
+      expect(db.prepare("SELECT count(*) AS n FROM signer_totals WHERE state IN ('reserved','failed')").get()).toMatchObject({ n: 0 });
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("rolls back a source-row transition when an inconsistent projection would debit below zero", () => {
+  const dir = mkdtempSync(join(tmpdir(), "asg-projection-underflow-"));
+  const path = join(dir, "ledger.db");
+  try {
+    const s = new SqliteStore(path);
+    try {
+      s.atomically((tx) => tx.insert(row("pending", { state: "ambiguous", amount: "101" })));
+    } finally {
+      s.close();
+    }
+    const damaged = new DatabaseSync(path);
+    try {
+      damaged.exec("UPDATE signer_totals SET amount='100' WHERE state='ambiguous'");
+    } finally {
+      damaged.close();
+    }
+    const reopened = new SqliteStore(path);
+    try {
+      expect(() => reopened.atomically((tx) => tx.update("pending", { state: "signed" }))).toThrow("negative signer projection");
+      expect(reopened.atomically((tx) => tx.get("pending"))).toMatchObject({ state: "ambiguous", amount: "101" });
+      // A failed transaction must not create a new signed bucket or leave the failed debit committed.
+      expect(reopened.atomically((tx) => tx.signerExposure!(NETWORK, ASSET, NOW, "a"))).toEqual({
+        signed: 0n,
+        outstanding: 100n,
+        daily: 100n,
+        lifetime: 100n,
+      });
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("refuses a non-finite projected timestamp before committing the source row", () => {
+  const s = new SqliteStore(":memory:");
+  try {
+    for (const [id, state, createdAt] of [
+      ["positive", "signed", Number.POSITIVE_INFINITY],
+      ["negative", "ambiguous", Number.NEGATIVE_INFINITY],
+    ] as const) {
+      expect(() => s.atomically((tx) => tx.insert(row(id, { state, createdAt })))).toThrow("invalid projected spend timestamp");
+      expect(s.atomically((tx) => tx.get(id))).toBeUndefined();
+    }
+    expect(s.atomically((tx) => tx.signerExposure!(NETWORK, ASSET, NOW))).toEqual({
+      signed: 0n,
+      outstanding: 0n,
+      daily: 0n,
+      lifetime: 0n,
+    });
+  } finally {
+    s.close();
+  }
+});
