@@ -1,0 +1,33 @@
+name: Self-hosted Runner Smoke Test
+
+on:
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: self-hosted-runner-smoke
+  cancel-in-progress: true
+
+jobs:
+  runner-smoke:
+    name: Verify isolated VPS runner
+    runs-on: [self-hosted, linux, x64, spendguard]
+    timeout-minutes: 2
+    steps:
+      - name: Verify runner identity and isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(id -un)" = "sg-runner"
+          test "$(id -u)" = "1002"
+
+          if id -nG | tr ' ' '\n' | grep -Fxq docker; then
+            echo "::error::Runner user must not belong to the docker group."
+            exit 1
+          fi
+
+          echo "Runner identity and group isolation checks passed."
