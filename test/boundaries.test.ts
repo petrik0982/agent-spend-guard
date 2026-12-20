@@ -11,7 +11,7 @@
  *  2. The signer may use only these shared modules from the library side: audit, money, policy, store, store-sqlite, types.
  *     In particular it may not import the guard.
  *  3. `src/signer/index.ts` is the only door of the signer entry and the CLI is not re-exported from it.
- *  4. The published `exports` map has exactly the entries `.`, `./signer` and `./sqlite`.
+ *  4. The published `exports` map exposes the reviewed root, `./signer`, `./sqlite` and isolated `./cloud` entry points.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -83,9 +83,9 @@ describe("what the signer side may use from the library side", () => {
 });
 
 describe("the published entries", () => {
-  it("are exactly the root, /signer and /sqlite, and each points at a file this build produces", () => {
+  it("exposes the reviewed root, /signer, /sqlite and /cloud entries, each pointing at a file this build produces", () => {
     const pkg = JSON.parse(readFileSync(resolve(process.cwd(), "package.json"), "utf8")) as { exports: Record<string, { import: string }> };
-    expect(Object.keys(pkg.exports).sort()).toEqual([".", "./signer", "./sqlite"]);
+    expect(Object.keys(pkg.exports).sort()).toEqual([".", "./cloud", "./signer", "./sqlite"]);
     for (const e of Object.values(pkg.exports)) {
       const src = e.import.replace("./dist/", "src/").replace(/\.js$/, ".ts");
       expect(statSync(resolve(process.cwd(), src)).isFile(), src).toBe(true);
