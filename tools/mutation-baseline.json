@@ -111,7 +111,7 @@
       }
     },
     "signer-service": {
-      "files": ["src/signer/service.ts"],
+      "files": ["src/signer/service.ts", "src/signer/policy-generation.ts", "src/signer/exposure.ts"],
       "counts": {
         "CompileError": 196,
         "Killed": 417,

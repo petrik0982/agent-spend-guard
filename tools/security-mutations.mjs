@@ -13,6 +13,30 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mutations = [
   {
+    id: "M-POLICY-GENERATION",
+    file: "src/signer/policy-generation.ts",
+    before: "return this.store.getFlag(FLAG) === this.value;",
+    after: "return true;",
+    test: "test/policy-generation.test.ts",
+    expected: "fences stale agent and admin credentials",
+  },
+  {
+    id: "M-SETTLEMENT-WINDOW",
+    file: "src/signer/service.ts",
+    before: "settlementWindowExposure(tx, input, nowMs) + BigInt(input.amount) > BigInt(asset.dailyBudget)",
+    after: "false",
+    test: "test/specification/settlement-window.test.ts",
+    expected: "retains the possible debit",
+  },
+  {
+    id: "M-APPROVAL-EPOCH",
+    file: "src/guard.ts",
+    before: "this.epoch() !== epoch || this.haltedReason() !== undefined",
+    after: "this.haltedReason() !== undefined",
+    test: "test/audit2-regressions.test.ts",
+    expected: "halt and resume during human approval",
+  },
+  {
     id: "M-OUTBOX-ACK",
     file: "src/financial-outbox.ts",
     before: "receipt.digest !== current.digest",

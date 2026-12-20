@@ -105,3 +105,23 @@ reports bounded-cardinality counters and current inflight count (no credentials,
 The loopback saturation test keeps a valid-auth body unfinished, verifies 429 for a competing
 request, successful halt, timeout and legitimate use after resume. This is not a load SLO;
 run the scale qualification on actual hardware and measure event-loop/DB busy and control latency.
+
+## P25 independent receipt collector
+
+The example collector has its own SQLite store and Ed25519 signing key, pins the stream, commits
+the batch before issuing a signed receipt, and verifies exact prefix and conflicting retry.
+The sender verifies the pinned public key before acknowledging delivery. The test loses the
+first acknowledgement, restarts the collector, restores an actual earlier same-stream source
+snapshot, and removes pending evidence in a disposable copy. The quiesced source inspection is
+limited to cursor/pending-prefix consistency, not full reconstruction of every acknowledged
+financial row. This is a local reference protocol, not a deployed remote immutable audit service.
+
+## P29 composed state exploration
+
+A generated independent ledger oracle combines halt/resume, restart, credential-generation
+rotations, nonce reuse, provider ambiguity and budget exhaustion; it checks admitted calls,
+durable row states and continued legitimate use. The composed SQLite campaign is capped at
+160 histories per invocation to keep ordinary CI bounded; use different FC_SEED values for
+more exploration. Existing broader specification campaigns continue to honor FC_RUNS.
+The new production modules are included in the full Stryker signer-service inventory, without
+relaxing the measured baseline. Targeted mutations supplement that campaign, not replace it.
