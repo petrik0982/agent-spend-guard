@@ -63,3 +63,13 @@ deployment egress rules. Do not claim hostname allowlisting is a socket-level fi
 staging host separately restrict to approved destinations at the transport/network boundary,
 test a controlled DNS record change against private-address stand-ins and verify actual socket
 peer and certificate; no probing external targets or real metadata addresses.
+
+## P24 independent signing digest
+
+The KMS cryptographic fixture computes the EIP-712 domain and struct hashes from ABI fields,
+then hashes the EIP-191 prefix and both hashes; it does not use the signer's parser or
+hashTypedData helper for its expected digest. It still uses the same underlying cryptographic
+library primitives, not an independently certified cryptographic implementation.
+Real AWS role, disable/enable, CloudTrail and testnet acceptance remain owner staging gates:
+follow AWS-KMS.md with a dedicated isolated key, distinct credentials and bounded test spend.
+No cloud credentials are required for the local campaign.

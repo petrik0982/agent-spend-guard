@@ -4,10 +4,11 @@ import { delimiter, join } from "node:path";
 import { qualifyKms, type KmsDrill } from "../examples/live/kms-qualification.js";
 import { awsKmsCli, AwsKmsCliFailure } from "../examples/live/aws-kms-cli.js";
 import { createECDH, createPublicKey } from "node:crypto";
-import { bytesToHex, recoverTypedDataAddress, hashTypedData } from "viem";
+import { bytesToHex, recoverTypedDataAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount, sign } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 import { createAwsKmsAccount, type AwsKmsApi, DefinitelyNotSignedError, SignerService, sha256Hex } from "../src/signer/index.js";
+import { authorizationDigest } from "./support/authorization-digest.js";
 import { request, typed, assets, payee } from "./specification/fixtures.js";
 import { START } from "./specification/signer-model.js";
 
@@ -48,7 +49,7 @@ function fixture(highS = true, checkDigest = true) {
     sign: async (args) => {
       calls++;
       expect(args).toMatchObject({ KeyId: arn, MessageType: "DIGEST", SigningAlgorithm: "ECDSA_SHA_256" });
-      if (checkDigest) expect(bytesToHex(args.Message)).toBe(hashTypedData(data));
+      if (checkDigest) expect(bytesToHex(args.Message)).toBe(authorizationDigest(td));
       const sig = await sign({ hash: bytesToHex(args.Message), privateKey: pk });
       // Intentionally return high-S DER to check normalization.
       return { KeyId: arn, SigningAlgorithm: "ECDSA_SHA_256", Signature: der(BigInt(sig.r), highS ? N - BigInt(sig.s) : BigInt(sig.s)) };
