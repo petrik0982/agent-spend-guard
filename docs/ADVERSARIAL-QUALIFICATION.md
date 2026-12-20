@@ -41,3 +41,14 @@ old, absent and divergent generations cannot resume or admit. Stop all listeners
 rotation (TLS pins/CRL remain listener configuration); old released signatures are not revoked.
 A failed higher-generation startup may leave the ledger fenced and halted: inspect rather than
 lowering the generation. This is local shared-ledger coordination, not distributed PKI.
+
+## P22 operation lifecycle
+
+A halt/resume during a human approval invalidates the old attempt, even if the new state is
+running. Reservation rechecks the epoch and latch transactionally. SDK after-creation matching
+includes the resource URL as well as payment requirements. Strict signer rechecks validity
+before key invocation and before returning a signature; expiration after provider success
+withholds it without refunding the liability. Human approval remains a guard-side feature;
+a compromised agent cannot self-approve a strict signer payment. Trusted independent approval
+and business-task/body/nonce binding beyond the accepted SDK contract require a separate
+application authority; not claimed by this patch.

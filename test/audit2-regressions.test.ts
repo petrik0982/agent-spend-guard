@@ -226,3 +226,24 @@ describe.each([
     }
   });
 });
+
+it("a halt and resume during human approval invalidates the stale decision without reserving", async () => {
+  const store = new MemoryStore();
+  const guard = new SpendGuard({
+    store,
+    policy: policy({ requireResourceHostMatch: false }, { approvalAbove: "1" }),
+    allowAnyHost: true,
+    allowAnyPayee: true,
+    approver: () => {
+      guard.halt("rotate");
+      guard.resume();
+      return true;
+    },
+  });
+  const h = captureGuardHooks(guard);
+  await expect(h.before!({ paymentRequired: required, selectedRequirements: req } as never)).resolves.toMatchObject({
+    abort: true,
+    reason: expect.stringContaining("HALTED"),
+  });
+  expect(store.atomically((tx) => tx.since(0))).toEqual([]);
+});

@@ -181,7 +181,7 @@ export class SpendGuard {
     client.onBeforePaymentCreation(async (ctx) => this.beforePayment(ctx.paymentRequired.resource.url, ctx.selectedRequirements));
     client.onAfterPaymentCreation(async (ctx) => {
       const attempt = this.attempts.getStore();
-      if (attempt && attempt.requirements !== this.payloadHash(ctx.selectedRequirements))
+      if (attempt && attempt.requirements !== this.payloadHash([ctx.paymentRequired.resource.url, ctx.selectedRequirements]))
         throw new Error("payment requirements changed after reservation");
       this.afterSigned(ctx.paymentRequired.resource.url, ctx.selectedRequirements, ctx.paymentPayload);
       if (attempt) attempt.payloadHash = this.payloadHash(ctx.paymentPayload);
@@ -360,7 +360,8 @@ export class SpendGuard {
   ): Promise<void | { abort: true; reason: string }> {
     const input = this.inputFrom(url, r);
     // An async approver must authorize exactly what is ultimately reserved, not a mutable SDK requirements object.
-    const requirementsHash = this.payloadHash(r);
+    const requirementsHash = this.payloadHash([url, r]);
+    const epoch = this.epoch();
     const view = {
       url,
       host: input.requestHost ?? parseHttpUrl(url)?.hostname ?? "",
@@ -413,15 +414,16 @@ export class SpendGuard {
       return { abort: true, reason: `Payment blocked by spend guard [${code}]: ${forDisplay(message, 300)}` };
     }
 
-    if (requirementsHash !== this.payloadHash(r)) {
+    if (requirementsHash !== this.payloadHash([url, r])) {
       this.tryAudit("payment_denied", { ...view, code: "REQUIREMENTS_CHANGED", message: "payment requirements changed during approval" });
       return { abort: true, reason: "Payment blocked by spend guard [REQUIREMENTS_CHANGED]: payment requirements changed during approval" };
     }
     // Reserve under the same atomic section that re-checks the budget, so parallel requests cannot overspend together.
     const now = this.now();
     const id = randomUUID();
-    const epoch = this.epoch();
     const reserved = this.store.atomically((tx) => {
+      if (this.epoch() !== epoch || this.haltedReason() !== undefined)
+        return { inserted: false as const, code: "HALTED", message: "stale or halted approval attempt" };
       tx.presumeSpent(now - DAY_MS);
       const d = evaluate(this.policy, input, {
         records: decisionRecords(tx, decisionHistoryStart(now, this.policy.duplicateWindowSeconds)),

@@ -290,7 +290,7 @@ const mutations = [
     id: "M-RESUME-ORDER",
     file: "src/signer/service.ts",
     before:
-      'const epoch = this.epoch();\n    this.appendAudit("resumed", { ...ctx });\n    this.store.atomically(() => {\n      if (this.epoch() === epoch) this.store.setFlag("halted", undefined);\n    });',
+      'const epoch = this.epoch();\n    this.appendAudit("resumed", { ...ctx });\n    this.store.atomically(() => {\n      if (this.epoch() === epoch && this.generation.current()) this.store.setFlag("halted", undefined);\n    });',
     after: 'this.store.setFlag("halted", undefined);\n    this.appendAudit("resumed", { ...ctx });',
     test: "test/operator-controls.test.ts",
     expected: "failed resume audit leaves signer halted",

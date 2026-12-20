@@ -634,6 +634,11 @@ export class SignerService {
       throw new SignerDenied("HALTED", `signing is halted: ${stoppedBeforeKey}`);
     }
 
+    if (this.production && BigInt(Math.floor(this.now() / 1000)) >= p.validBefore) {
+      this.store.atomically((tx) => tx.update(p.nonce, { state: "failed" }));
+      throw new SignerDenied("EXPIRED", "authorization expired before key invocation");
+    }
+
     let signature: `0x${string}`;
     try {
       signature = await this.callProvider(p);
@@ -679,6 +684,8 @@ export class SignerService {
       throw new SignerDenied("AUDIT_UNAVAILABLE", "signature withheld: audit confirmation unavailable", 503);
     if (stopped !== undefined || stale || !this.profileMatches() || (confirmationWritten && this.epoch() !== epoch))
       throw new SignerDenied("HALTED", `signing is halted: ${stopped ?? "stale signing epoch"}`);
+    if (this.production && BigInt(Math.floor(this.now() / 1000)) >= p.validBefore)
+      throw new SignerDenied("EXPIRED", "authorization expired before delivery; liability retained");
     return signature;
   }
 }

@@ -269,3 +269,36 @@ it("uses strict validity boundaries before invoking the key, but accepts the all
   await expect(service.signTypedData("a", typed(request(4, { amount: 1, earliest: 60, latest: 61 }), START))).resolves.toBe(signature);
   expect(calls).toBe(1);
 });
+
+it("withholds an authorization expiring while the external provider runs and retains the signed liability", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "asg-expired-provider-"));
+  const store = new SqliteStore(join(dir, "ledger.db"));
+  const key = privateKeyToAccount(generatePrivateKey());
+  let now = START;
+  try {
+    const service = new SignerService({
+      ...basic,
+      store,
+      production: true,
+      keyProtection: "external",
+      auditPath: join(dir, "audit"),
+      auditKey: "k".repeat(32),
+      now: () => now,
+      account: {
+        address: key.address,
+        signTypedData: async (data) => {
+          const result = await key.signTypedData(data);
+          now += 60_000;
+          return result;
+        },
+      },
+    });
+    const td = typed(request(1, { amount: 1 }), START);
+    td.message.from = key.address;
+    await expect(service.signTypedData("a", td)).rejects.toMatchObject({ code: "EXPIRED" });
+    expect(store.atomically((tx) => tx.since(0))).toMatchObject([{ state: "signed", amount: "1" }]);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
