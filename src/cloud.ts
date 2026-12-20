@@ -88,7 +88,7 @@ export class SpendGuardCloudClient {
   private readonly transport: typeof globalThis.fetch;
   private readonly enrollmentToken?: string;
 
-  constructor(private readonly options: SpendGuardCloudOptions) {
+  constructor(options: SpendGuardCloudOptions) {
     const url = validateUrl(options.url);
     this.baseUrl = url.href.replace(/\/+$/, "");
     this.credentialPath = resolve(options.credentialPath);
