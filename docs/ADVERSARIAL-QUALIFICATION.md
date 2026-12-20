@@ -73,3 +73,15 @@ library primitives, not an independently certified cryptographic implementation.
 Real AWS role, disable/enable, CloudTrail and testnet acceptance remain owner staging gates:
 follow AWS-KMS.md with a dedicated isolated key, distinct credentials and bounded test spend.
 No cloud credentials are required for the local campaign.
+
+## P26 crash and clock
+
+The existing crash worker now stops on three deterministic barriers (write-ahead intent,
+provider entry, persisted signature confirmation). SIGKILL and reopen must retain both nonce
+and cap. This is real process death on disposable SQLite, not physical power-loss evidence.
+Optional `maxRestartClockGapMs` refuses startup if wall time regresses or exceeds the configured
+maximum gap since the last persisted admission clock floor (including legitimate long idle).
+It is a conservative operator check, not trusted external time. Configure it with a coherent
+policy generation; if it trips, verify time, stop all processes and document an operator-approved
+configuration change, never silently edit the floor. Physical power/storage faults and RPO
+beyond the last independent anchor still require staging qualification.

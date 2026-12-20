@@ -302,3 +302,20 @@ it("withholds an authorization expiring while the external provider runs and ret
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("can conservatively refuse a forward wall-clock gap across process restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "asg-clock-restart-"));
+  const store = new SqliteStore(join(dir, "ledger"));
+  let now = START;
+  const opts = { ...basic, store, now: () => now, maxRestartClockGapMs: 10_000 };
+  try {
+    await new SignerService(opts).signTypedData("a", typed(request(1, { amount: 1 }), now));
+    now += 5_000;
+    expect(() => new SignerService(opts)).not.toThrow();
+    now += 86_400_000;
+    expect(() => new SignerService(opts)).toThrow("clock gap");
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

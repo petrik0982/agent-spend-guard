@@ -8,10 +8,14 @@ import { request, typed, signature } from "./specification/fixtures.js";
 import { START } from "./specification/signer-model.js";
 import { recoverySigner } from "./support/recovery-fixture.js";
 
-it("retains wallet exposure after abrupt process death during the external provider call", async () => {
+it.each([
+  ["sign_authorized", "signing"],
+  ["provider-entered", "signing"],
+  ["signed", "signed"],
+] as const)("retains wallet exposure after abrupt process death at %s", async (boundary, state) => {
   const dir = mkdtempSync(join(tmpdir(), "asg-recovery-"));
   const path = join(dir, "wallet.db");
-  const child = spawn(process.execPath, ["--import", "tsx", join(process.cwd(), "test/support/signer-crash-worker.ts"), path], {
+  const child = spawn(process.execPath, ["--import", "tsx", join(process.cwd(), "test/support/signer-crash-worker.ts"), path, boundary], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -21,7 +25,7 @@ it("retains wallet exposure after abrupt process death during the external provi
   });
   child.stdout.on("data", (data: Buffer) => {
     output += data.toString();
-    if (output.includes("provider-entered\n")) child.kill("SIGKILL");
+    if (output.includes(boundary + "\n")) child.kill("SIGKILL");
   });
   const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
     child.once("error", reject);
@@ -30,7 +34,7 @@ it("retains wallet exposure after abrupt process death during the external provi
   const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
   try {
     expect((await exit).signal, errors).toBe("SIGKILL");
-    expect(output, errors).toContain("provider-entered\n");
+    expect(output, errors).toContain(boundary + "\n");
     const store = new SqliteStore(path);
     try {
       let calls = 0;
@@ -38,8 +42,8 @@ it("retains wallet exposure after abrupt process death during the external provi
         calls++;
         return Promise.resolve(signature);
       });
-      expect(store.atomically((tx) => tx.since(0)).map((r) => r.state)).toEqual(["signing"]);
-      expect(signer.stats().wallet?.assets[0]).toMatchObject({ outstanding: "1", remaining24h: "0" });
+      expect(store.atomically((tx) => tx.since(0)).map((r) => r.state)).toEqual([state]);
+      expect(signer.stats().wallet?.assets[0]).toMatchObject({ outstanding: state === "signing" ? "1" : "0", remaining24h: "0" });
       await expect(signer.signTypedData("b", typed(request(2, { amount: 1 }), START))).rejects.toMatchObject({
         code: "OVER_WALLET_BUDGET",
       });

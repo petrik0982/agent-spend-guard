@@ -12,6 +12,7 @@ const policy = {
 export function recoverySigner(
   store: NonNullable<SignerOptions["store"]>,
   signTypedData: SignerOptions["account"]["signTypedData"] = () => Promise.resolve(signature),
+  onAuditEvent?: SignerOptions["onAuditEvent"],
 ) {
   return new SignerService({
     account: { address: payer, signTypedData },
@@ -24,5 +25,6 @@ export function recoverySigner(
       b: { tokenSha256: sha256Hex("recovery-b"), policy },
     },
     walletPolicy: policy,
+    ...(onAuditEvent ? { onAuditEvent } : {}),
   });
 }

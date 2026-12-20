@@ -76,6 +76,8 @@ export interface SignerOptions {
   maxOutstandingPerAgent?: number;
   providerTimeoutMs?: number;
   maxClockSkewMs?: number;
+  /** Optional maximum gap since the persisted clock floor when starting; requires operator time review after longer idle periods. */
+  maxRestartClockGapMs?: number;
   /** Independent checkpoint from an operator/collector, in addition to the ledger checkpoint. */
   auditCheckpoint?: { seq: number; hash: string };
   /** Can halt, resume and read stats. A list of up to 4 hashes allows rotation. */
@@ -146,7 +148,7 @@ export class SignerService {
     this.wallStart = this.now();
     if (opts.production !== undefined && typeof opts.production !== "boolean") throw new Error("production must be true or false");
     if (!/^0x[0-9a-fA-F]{40}$/.test(this.address)) throw new Error("invalid signer account address");
-    for (const key of ["maxOutstandingPerAgent", "providerTimeoutMs", "maxClockSkewMs"] as const) {
+    for (const key of ["maxOutstandingPerAgent", "providerTimeoutMs", "maxClockSkewMs", "maxRestartClockGapMs"] as const) {
       const v = opts[key];
       if (v !== undefined && (!Number.isSafeInteger(v) || v <= 0 || v > 2_147_483_647)) throw new Error(`invalid ${key}`);
     }
@@ -250,12 +252,25 @@ export class SignerService {
           maxOutstandingPerAgent: opts.maxOutstandingPerAgent,
           providerTimeoutMs: opts.providerTimeoutMs,
           maxClockSkewMs: opts.maxClockSkewMs,
+          maxRestartClockGapMs: opts.maxRestartClockGapMs,
           maxValidAfterSkewSeconds: opts.maxValidAfterSkewSeconds,
           killSwitchFile: opts.killSwitchFile,
         }),
       ),
     );
     this.store.atomically(() => {
+      if (opts.maxRestartClockGapMs !== undefined) {
+        if (!this.store.durable || !Number.isSafeInteger(this.wallStart))
+          throw new Error("restart clock guard requires durable trusted time");
+        const floor = this.store.getFlag("clockFloor");
+        if (
+          floor !== undefined &&
+          (!Number.isSafeInteger(Number(floor)) ||
+            this.wallStart < Number(floor) ||
+            this.wallStart - Number(floor) > opts.maxRestartClockGapMs)
+        )
+          throw new Error("restart clock gap requires operator time review");
+      }
       if (this.store.getFlag("signerProduction") === "true" && !this.production)
         throw new Error("store requires production profile; downgrade refused");
       const bound = this.store.getFlag("signerWallet");
@@ -470,7 +485,7 @@ export class SignerService {
       const stopped = this.haltedReason();
       if (stopped !== undefined) return { code: "HALTED", message: stopped } as const;
       epoch = this.epoch();
-      const skewLimit = this.opts.maxClockSkewMs ?? (this.production ? 60_000 : undefined);
+      const skewLimit = this.opts.maxClockSkewMs ?? (this.production || this.opts.maxRestartClockGapMs !== undefined ? 60_000 : undefined);
       if (skewLimit !== undefined) {
         const elapsed = performance.now() - this.elapsedStart;
         const floor = Number(this.store.getFlag("clockFloor") ?? "0");
