@@ -95,3 +95,49 @@ it("independent generated realized transfers never outweigh their possible settl
     parameters(),
   );
 });
+
+it("exact possible exposure retains every unresolved or missing-validity row but excludes other assets, chains and impossible debits", () => {
+  const store = new MemoryStore();
+  const cutoff = START - DAY;
+  const base = {
+    id: "unused",
+    createdAt: cutoff - 60000,
+    expiresAt: cutoff,
+    network: "eip155:84532",
+    asset: assets[0],
+    amount: "1",
+    scheme: "exact",
+    payTo: payee,
+    host: "a",
+    url: "agent:a",
+  };
+  type Row = Parameters<import("../../src/store.js").StoreTx["insert"]>[0];
+  const cases: { row: Partial<Row> & Pick<Row, "state">; expected: bigint }[] = [
+    { row: { state: "signed", validUntil: cutoff }, expected: 0n },
+    { row: { state: "signed", validUntil: cutoff + 1 }, expected: 1n },
+    { row: { state: "settled", validUntil: cutoff }, expected: 0n },
+    { row: { state: "settled", validUntil: cutoff + 1 }, expected: 1n },
+    { row: { state: "settled" }, expected: 1n },
+    { row: { state: "signed" }, expected: 1n },
+    { row: { state: "signed", validUntil: Number.NaN }, expected: 1n },
+    { row: { state: "ambiguous", validUntil: cutoff }, expected: 1n },
+    { row: { state: "signing", validUntil: cutoff }, expected: 1n },
+    { row: { state: "disputed", validUntil: cutoff }, expected: 1n },
+    { row: { state: "reserved", validUntil: cutoff }, expected: 1n },
+    { row: { state: "failed", validUntil: cutoff + 1 }, expected: 0n },
+    { row: { state: "expired", validUntil: cutoff + 1 }, expected: 0n },
+    { row: { state: "signed", network: "eip155:1" }, expected: 0n },
+    { row: { state: "signed", asset: assets[1] }, expected: 0n },
+  ];
+  const input = { url: "", network: base.network, asset: base.asset, payTo: payee, amount: "1", scheme: "exact", maxTimeoutSeconds: 60 };
+  store.atomically((tx) => {
+    let expected = 0n;
+    cases.forEach(({ row, expected: count }, i) => {
+      // Distinct weights expose even offsetting over- and under-counts.
+      const weight = 2n ** BigInt(i);
+      tx.insert({ ...base, ...row, id: String(i), amount: String(weight) });
+      expected += weight * count;
+      expect(settlementWindowExposure(tx, input, START), JSON.stringify(row)).toBe(expected);
+    });
+  });
+});

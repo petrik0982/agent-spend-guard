@@ -57,3 +57,31 @@ it("fences stale agent and admin credentials and pending responses after a halte
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("rejects unsupported generation configurations and cannot unset a registered generation", () => {
+  const dir = mkdtempSync(join(tmpdir(), "asg-generation-invalid-"));
+  const store = new SqliteStore(join(dir, "db"));
+  const policy = {
+    assets: [{ network: "eip155:84532", asset: assets[0], symbol: "UNIT", decimals: 0, maxPerPayment: "2", dailyBudget: "10" }],
+    allowedPayTo: [payee],
+  };
+  const opts = {
+    now: () => START,
+    account: { address: payer, signTypedData: () => Promise.resolve(signature) },
+    agents: { a: { policy, tokenSha256: sha256Hex("agent") } },
+    adminTokenSha256: sha256Hex("admin"),
+    policyGeneration: 1,
+  };
+  try {
+    expect(() => new SignerService(opts)).toThrow("policyGeneration requires a durable store");
+    for (const policyGeneration of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => new SignerService({ ...opts, store, policyGeneration })).toThrow("positive safe integer");
+    }
+    new SignerService({ ...opts, store });
+    expect(JSON.parse(store.getFlag("signerPolicyGeneration") ?? "null")).toMatchObject({ generation: 1 });
+    expect(() => new SignerService({ ...opts, store, policyGeneration: undefined })).toThrow("downgrade refused");
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
