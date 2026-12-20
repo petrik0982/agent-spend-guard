@@ -95,3 +95,13 @@ Choose age tolerance for the actual network/finality behavior and monitor lag; d
 finality to a head confirmation count. Nonce used does not independently prove the exact
 transfer amount or distinguish cancellation on all contracts: qualification must check actual
 receipts, expected token logs and isolated balances. Common-mode dishonest RPCs remain a risk.
+
+## P28 bounded authentication traffic and operator observation
+
+The HTTP signer applies an absolute authenticated body deadline, independent of Node's
+periodic server request timeout checks. `maxBodyReadMs` defaults to 10000; expired bodies get
+408 and release the signing slot without invoking the provider. Programmatic `server.metrics()`
+reports bounded-cardinality counters and current inflight count (no credentials, no public endpoint).
+The loopback saturation test keeps a valid-auth body unfinished, verifies 429 for a competing
+request, successful halt, timeout and legitimate use after resume. This is not a load SLO;
+run the scale qualification on actual hardware and measure event-loop/DB busy and control latency.

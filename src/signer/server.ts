@@ -11,6 +11,8 @@ export interface SignerServerOptions {
   port?: number;
   /** Largest accepted request body in bytes. Default 16 KiB; a real authorization is under 1 KiB. */
   maxBodyBytes?: number;
+  /** Absolute deadline for an authenticated signing request body. Default 10 seconds. */
+  maxBodyReadMs?: number;
   maxConcurrentRequests?: number;
   maxConcurrentPerAgent?: number;
   /** Failed authentications per client address per minute before it is locked out for a minute. Default 10. */
@@ -117,12 +119,19 @@ export class AuthFailureTracker {
 }
 
 class BodyTooLarge extends Error {}
+class BodyDeadline extends Error {}
 
-function readBody(req: IncomingMessage, max: number): Promise<string> {
-  return new Promise((resolve, reject) => {
+function readBody(req: IncomingMessage, max: number, deadline: number): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<string>((resolve, reject) => {
     let size = 0;
     let over = false;
     const chunks: Buffer[] = [];
+    timer = setTimeout(() => {
+      over = true;
+      chunks.length = 0;
+      reject(new BodyDeadline());
+    }, deadline);
     req.on("data", (c: Buffer) => {
       if (over) return; // discard the rest; the connection is closed after the 413 is sent
       size += c.length;
@@ -137,7 +146,7 @@ function readBody(req: IncomingMessage, max: number): Promise<string> {
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
     req.on("aborted", () => reject(new Error("request aborted")));
-  });
+  }).finally(() => clearTimeout(timer));
 }
 
 function send(res: ServerResponse, status: number, body: unknown) {
@@ -154,14 +163,23 @@ const fail = (res: ServerResponse, status: number, code: string, message: string
 export function createSignerServer(
   svc: SignerService,
   opts: SignerServerOptions = {},
-): { server: Server | TlsServer; listen(): Promise<{ url: string }>; close(): Promise<void> } {
+): {
+  server: Server | TlsServer;
+  listen(): Promise<{ url: string }>;
+  close(): Promise<void>;
+  metrics(): { inflight: number; trackedAuthAddresses: number; bodyDeadlines: number; inflightRefusals: number };
+} {
   if (svc.production && !opts.tls?.clientCa) throw new Error("production signer requires mutual TLS");
   const pins = opts.tls?.clientPins === undefined ? undefined : parseClientPins(opts.tls.clientPins);
   if ((pins || opts.tls?.clientCrl) && !opts.tls?.clientCa) throw new Error("client pins and CRL require mutual TLS");
   const maxBody = positiveBound(opts.maxBodyBytes ?? 16 * 1024, "maxBodyBytes");
+  const maxBodyRead = positiveBound(opts.maxBodyReadMs ?? 10_000, "maxBodyReadMs");
+  if (maxBodyRead > 2_147_483_647) throw new Error("maxBodyReadMs exceeds timer limit");
   const maxConcurrent = positiveBound(opts.maxConcurrentRequests ?? 128, "maxConcurrentRequests");
   const maxPerAgent = positiveBound(opts.maxConcurrentPerAgent ?? 16, "maxConcurrentPerAgent");
-  let inflight = 0;
+  let inflight = 0,
+    bodyDeadlines = 0,
+    inflightRefusals = 0;
   const byAgent = new Map<string, number>();
   const maxFails = opts.maxAuthFailuresPerMinute ?? 10;
   const now = opts.now ?? Date.now;
@@ -224,11 +242,14 @@ export function createSignerServer(
         if (!String(req.headers["content-type"] ?? "").startsWith("application/json"))
           return fail(res, 415, "BAD_CONTENT_TYPE", "send application/json");
         const active = byAgent.get(agent) ?? 0;
-        if (inflight >= maxConcurrent || active >= maxPerAgent) return fail(res, 429, "INFLIGHT_LIMIT", "too many concurrent requests");
+        if (inflight >= maxConcurrent || active >= maxPerAgent) {
+          inflightRefusals++;
+          return fail(res, 429, "INFLIGHT_LIMIT", "too many concurrent requests");
+        }
         inflight++;
         byAgent.set(agent, active + 1);
         try {
-          const body = await readBody(req, maxBody);
+          const body = await readBody(req, maxBody, maxBodyRead);
           let parsed: unknown;
           try {
             parsed = JSON.parse(body);
@@ -262,6 +283,12 @@ export function createSignerServer(
       }
       return fail(res, 404, "NOT_FOUND", "no such route");
     } catch (e) {
+      if (e instanceof BodyDeadline) {
+        bodyDeadlines++;
+        res.once("finish", () => req.destroy());
+        res.setHeader("connection", "close");
+        return fail(res, 408, "BODY_DEADLINE", "request body deadline exceeded");
+      }
       if (e instanceof BodyTooLarge) {
         res.once("finish", () => req.destroy());
         res.setHeader("connection", "close");
@@ -295,6 +322,7 @@ export function createSignerServer(
 
   return {
     server,
+    metrics: () => ({ inflight, trackedAuthAddresses: tracker.size, bodyDeadlines, inflightRefusals }),
     listen: () =>
       new Promise((resolve, reject) => {
         server.once("error", reject);
