@@ -18,6 +18,10 @@
     "./sqlite": {
       "types": "./dist/store-sqlite.d.ts",
       "import": "./dist/store-sqlite.js"
+    },
+    "./cloud": {
+      "types": "./dist/cloud.d.ts",
+      "import": "./dist/cloud.js"
     }
   },
   "files": [
