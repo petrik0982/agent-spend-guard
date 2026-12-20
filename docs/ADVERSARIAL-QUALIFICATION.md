@@ -52,3 +52,14 @@ withholds it without refunding the liability. Human approval remains a guard-sid
 a compromised agent cannot self-approve a strict signer payment. Trusted independent approval
 and business-task/body/nonce binding beyond the accepted SDK contract require a separate
 application authority; not claimed by this patch.
+
+## P23 actual socket boundary
+
+Run `npx vitest run test/pentest/network.test.ts`. Both HTTP services bind only to loopback
+and use a synthetic header. A plain-fetch negative control must actually reach the second
+origin, while guarded paid redirect must not. This tests real transport, not a mocked fetch.
+Unpaid fetch, DNS rebinding, proxies and a compromised agent's raw network access still require
+deployment egress rules. Do not claim hostname allowlisting is a socket-level firewall. On the
+staging host separately restrict to approved destinations at the transport/network boundary,
+test a controlled DNS record change against private-address stand-ins and verify actual socket
+peer and certificate; no probing external targets or real metadata addresses.
