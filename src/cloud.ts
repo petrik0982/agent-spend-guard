@@ -226,8 +226,8 @@ export class SpendGuardCloudClient {
     let info;
     try {
       info = await lstat(this.credentialPath);
-    } catch {
-      throw new Error("agent is not enrolled: credential file is missing");
+    } catch (error) {
+      throw new Error("agent is not enrolled: credential file is missing", { cause: error });
     }
     if (!info.isFile() || info.isSymbolicLink()) throw new Error("credential path must be a regular file, not a symlink");
     if (process.platform !== "win32" && (info.mode & 0o077) !== 0)
