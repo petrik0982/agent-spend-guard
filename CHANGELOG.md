@@ -5,6 +5,15 @@ Before 1.0, any change to a default that loosens or tightens what a policy allow
 
 ## [Unreleased]
 
+### P19–P30 adversarial candidate
+
+- Optional durable policy-generation fencing and conservative wallet settlement-window exposure. Preserve the legacy admission-window semantics unless explicitly enabled. The exposure reference scan requires retained rows.
+- Bind guard reservations to resource requirements and the halt epoch; strict signer withholds an expired provider result while retaining its liability.
+- Reject a retreat of the faster finalized RPC even above the common height; optional finalized age limits and restart clock-gap checks.
+- Bound authenticated request-body time and expose local, bounded-cardinality saturation counters.
+- Add isolated loopback boundary, independent digest, signed collector, process-death and composed state-histories checks. The collector is an optional example, not a runtime dependency or a remote production service.
+- Run existing release workflows on audit4 release candidates, capture the tested package and digest, and include the extracted security modules in mutation scope. See [adversarial qualification](docs/ADVERSARIAL-QUALIFICATION.md) for limitations and required external evidence.
+
 ### P18.2 projection mutation hardening
 
 - Extend the exact SQLite projection suite with mixed-scope, mixed-precision aggregation, lifetime-only unresolved storage, underflow rollback, exact expiry and non-finite timestamp cases. Retain the existing mutation score and inventory thresholds; no runtime or schema change.

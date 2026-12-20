@@ -139,3 +139,31 @@ the new SHA and keep secrets, keys, private audit logs and unredacted infrastruc
 
 The independent reviewer must assess the actual signer deployment and privilege boundaries,
 not only the code. No P19–P30 result grants mainnet or commercial deployment authorization.
+
+## Status of the broader audit backlog
+
+This candidate contains the software and isolated test increments. The following remaining
+scope is not marked complete merely by a green regression. P31 is not an internal test suite.
+
+| Stage | Implemented / exercised locally | Remaining acceptance or work |
+| --- | --- | --- |
+| P19 | Baseline and claims/assumptions table | Download raw P18.2 artifacts independently; full audit-item-to-evidence mapping |
+| P20 | Conservative optional wallet exposure and delayed-settlement model | Separate economics/fees and real settlement, retained-history verification and opt-in performance |
+| P21 | Generation across durable store, stale credentials, halt and pending result | Old binary/deployment fencing, PKI sessions and cluster revocation SLA |
+| P22 | Approval epoch, resource/requirements correlation, validity | Independent trusted approver and complete method/body/business-operation binding if required |
+| P23 | Real loopback paid cross-origin containment | DNS/peer/proxy and egress segmentation on isolated deployment |
+| P24 | Independent expected digest | Dedicated real KMS, IAM denial, deadline, disable/re-enable, CloudTrail for this revision |
+| P25 | Separate reference collector with signed receipts and rollback check | Independent remote retention, full historical financial/provider/chain observer and backpressure SLA |
+| P26 | Three process-death barriers, optional restart clock gap | Physical/VM power, storage faults and off-host checkpoint/RPO qualification |
+| P27 | RPC freshness and retreat negative controls | Actual receipt/cancellation and dual RPC evidence on testnet; correlated dishonest endpoints remain out of scope |
+| P28 | Body deadline and local counters, mixed-history local stress | Target-host API soak, opt-in history scan cost, control latency and agreed SLOs |
+| P29 | Composed independent model and targeted mutations | Full fresh Stryker, raw survivor review, wider adaptive combinations |
+| P30 | Release triggers, artifact digest manifest | Owner Docker, exact-SHA CI/scan, fresh live acceptance and artifact review; signed provenance not implemented |
+| P31 | Existing independent review charter | Outside reviewer, scoped staging deployment and penetration test, remediation and retest |
+
+No SQLite schema change and no new runtime dependencies are introduced by this candidate.
+The optional generation and settlement controls are programmatic service options; they are
+not new configuration keys of the plaintext-key CLI. Do not run old binaries against a
+ledger relying on new flags. The default fast accounting path is retained; the opt-in
+settlement-window reference scan does not yet have a scalable projection. Production
+integration must explicitly select and qualify the policy options.
