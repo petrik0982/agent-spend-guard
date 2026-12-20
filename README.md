@@ -273,3 +273,7 @@ measured evidence, remaining limitations and migration instructions. Keep policy
 ### Latest audit follow-up
 
 See [status and acceptance evidence](docs/AUDIT3-STATUS.md), [SQLite scaling](docs/AUDIT3-SCALING.md), [AWS KMS](docs/AWS-KMS.md) and [offline recovery](docs/RECOVERY.md). Schema v6 is one-way; stop signers and back up before upgrading. Actual external acceptance and independent deployment audit are separate release gates.
+
+## SpendGuard Cloud (optional)
+
+Pair an agent with SpendGuard Cloud using the separate [`/cloud` client](docs/CLOUD.md). Enrollment credentials stay on the agent host; heartbeats report only version and runtime status. Cloud does not receive signer keys or payment data and does not replace local Guard/Signer enforcement.
