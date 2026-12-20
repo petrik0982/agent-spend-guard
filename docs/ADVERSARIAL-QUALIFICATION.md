@@ -31,3 +31,13 @@ missing-validity rows remain charged. This is not a blockchain settlement report
 cap, or a guarantee against external signers. All history must be retained, clocks trustworthy;
 the option is sticky on the ledger. No pruning or downgrade. This reference source-row scan is
 opt-in, intentionally not the default optimized admission path; measure before large deployments.
+
+## P21 coordinated policy generation
+
+Programmatic durable signer `policyGeneration` (positive integer) pins the resolved agent
+policies, role/agent hashes, wallet fingerprint and admission controls. Same generation must
+have the same configuration fingerprint; higher generation requires the durable halt latch;
+old, absent and divergent generations cannot resume or admit. Stop all listeners before planned
+rotation (TLS pins/CRL remain listener configuration); old released signatures are not revoked.
+A failed higher-generation startup may leave the ledger fenced and halted: inspect rather than
+lowering the generation. This is local shared-ledger coordination, not distributed PKI.

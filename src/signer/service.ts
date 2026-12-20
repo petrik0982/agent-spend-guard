@@ -8,6 +8,7 @@ import { formatAtomic } from "../money.js";
 import { assertKnownKeys, decisionHistoryStart, evaluate, resolvePolicy, isOutstanding, type ResolvedPolicy } from "../policy.js";
 import { currentDailyRecords, decisionRecords, MemoryStore, type SpendStore, type StoreReadTx } from "../store.js";
 import type { AssetRule, GuardPolicy, PaymentInput } from "../types.js";
+import { PolicyGeneration } from "./policy-generation.js";
 import { settlementWindowExposure } from "./exposure.js";
 import { parseTransferAuthorization, SignerDenied } from "./typed-data.js";
 
@@ -68,6 +69,8 @@ export interface SignerOptions {
   walletPolicy?: SignerPolicy;
   /** Also charge all possible wallet settlements in the last rolling day against the wallet daily cap. */
   conservativeSettlementWindow?: boolean;
+  /** Opt-in ledger-coordinated configuration generation. Rotate only while halted. */
+  policyGeneration?: number;
   /** Strict deployment profile, no plaintext keys, ephemeral stores, open payees, or missing wallet ceiling. */
   production?: boolean;
   maxOutstandingPerAgent?: number;
@@ -123,6 +126,7 @@ export class SignerService {
   private agentTokens = new Map<string, string[]>();
   private walletPolicy?: ResolvedPolicy;
   private walletFingerprint: string;
+  private readonly generation: PolicyGeneration;
   private readonly wallStart: number;
   private readonly elapsedStart = performance.now();
   private roleTokens: Record<AdminRole, string[]>;
@@ -231,6 +235,26 @@ export class SignerService {
     }
     const scope = this.address.toLowerCase();
     const policyFingerprint = (this.walletFingerprint = sha256Hex(JSON.stringify(this.walletPolicy ?? null)));
+    this.generation = new PolicyGeneration(
+      this.store,
+      opts.policyGeneration,
+      sha256Hex(
+        JSON.stringify({
+          policies: [...this.policies].sort(([a], [b]) => a.localeCompare(b)),
+          agents: [...this.agentTokens].sort(([a], [b]) => a.localeCompare(b)),
+          roles: this.roleTokens,
+          wallet: this.walletFingerprint,
+          production: this.production,
+          protection,
+          conservativeSettlementWindow: opts.conservativeSettlementWindow ?? false,
+          maxOutstandingPerAgent: opts.maxOutstandingPerAgent,
+          providerTimeoutMs: opts.providerTimeoutMs,
+          maxClockSkewMs: opts.maxClockSkewMs,
+          maxValidAfterSkewSeconds: opts.maxValidAfterSkewSeconds,
+          killSwitchFile: opts.killSwitchFile,
+        }),
+      ),
+    );
     this.store.atomically(() => {
       if (this.store.getFlag("signerProduction") === "true" && !this.production)
         throw new Error("store requires production profile; downgrade refused");
@@ -244,6 +268,7 @@ export class SignerService {
       if (opts.conservativeSettlementWindow) this.store.setFlag("settlementWindowRequired", "true");
       this.store.setFlag("signerWallet", scope);
       this.store.setFlag("walletPolicyFingerprint", policyFingerprint);
+      this.generation.register();
     });
     const ao: AuditOptions = { now: this.now };
     if (opts.auditPath) ao.path = opts.auditPath;
@@ -309,6 +334,7 @@ export class SignerService {
 
   private profileMatches(): boolean {
     return (
+      this.generation.current() &&
       (this.store.getFlag("signerProduction") !== "true" || this.production) &&
       (this.store.getFlag("settlementWindowRequired") !== "true" || this.opts.conservativeSettlementWindow === true)
     );
@@ -320,12 +346,14 @@ export class SignerService {
 
   /** Resolve a bearer token to an agent id, or undefined. Checks every agent so timing does not reveal which one matched. */
   authenticateAgent(token: string): string | undefined {
+    if (!this.generation.current()) return undefined;
     let found: string | undefined;
     for (const [id, hashes] of this.agentTokens) for (const h of hashes) if (tokenMatches(token, h) && !found) found = id;
     return found;
   }
   /** The admin role this token has, if any. Every hash is compared, so timing does not reveal which role matched. */
   adminRole(token: string): AdminRole | undefined {
+    if (!this.generation.current()) return undefined;
     let found: AdminRole | undefined;
     for (const role of ["admin", "halt", "stats"] as const)
       for (const h of this.roleTokens[role]) if (tokenMatches(token, h) && !found) found = role;
@@ -355,11 +383,12 @@ export class SignerService {
     this.appendAudit("halted", { reason, ...ctx });
   }
   resume(ctx: RequestContext & { by?: AdminRole } = {}) {
+    if (!this.generation.current()) throw new SignerDenied("HALTED", "stale policy generation");
     // Do not reopen signing if the operator cannot record the resume.
     const epoch = this.epoch();
     this.appendAudit("resumed", { ...ctx });
     this.store.atomically(() => {
-      if (this.epoch() === epoch) this.store.setFlag("halted", undefined);
+      if (this.epoch() === epoch && this.generation.current()) this.store.setFlag("halted", undefined);
     });
   }
 
@@ -648,7 +677,7 @@ export class SignerService {
     const stopped = stoppedDuringKey ?? (confirmationWritten ? this.haltedReason() : undefined);
     if (this.production && !confirmationWritten)
       throw new SignerDenied("AUDIT_UNAVAILABLE", "signature withheld: audit confirmation unavailable", 503);
-    if (stopped !== undefined || stale || (confirmationWritten && this.epoch() !== epoch))
+    if (stopped !== undefined || stale || !this.profileMatches() || (confirmationWritten && this.epoch() !== epoch))
       throw new SignerDenied("HALTED", `signing is halted: ${stopped ?? "stale signing epoch"}`);
     return signature;
   }
