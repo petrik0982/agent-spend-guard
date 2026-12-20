@@ -48,7 +48,7 @@ guard is an additional control, not isolation from the agent itself. A compromis
 credentials allowing direct KMS Sign can bypass the application. KMS prevents key export, not misuse of
 authorized API access. P8 exercised an in-process KMS test harness; it is not separate-host mTLS evidence.
 
-## Latest accepted baseline (owner-reported, 2026-12-19)
+## Historical P10 baseline (owner-reported, 2026-12-19)
 
 Candidate `53cb6a6ea50205531c953d8db47e5d45c3985509` was fast-forwarded to main; owner supplied ancestry
 checks for P0–P10 and successful main CI/CodeQL/secrets/container checks (50524812047, 50524812040,
@@ -82,3 +82,13 @@ See [candidate status and measured workload evidence](P11-P18-STATUS.md).
 
 These are candidate features; previous owner evidence does not certify them. New external
 integration and penetration testing remain required.
+
+## P18.2 baseline for the next campaign (owner-reported, 2026-12-20)
+
+`2b625945ddfef4d1714ffc8f1e4394af52b1183e`: 847 tests in 51 files; lines 97.65%, branches
+92.89% in local regression. Candidate CI 50590450763, CodeQL 50590450855, secrets 50590450856,
+container 50590450853, scale 50590450863, specification 50590467094, mutation 50590450854
+were reported successful. Nine mutation groups, 4199 valid mutants, 3254 killed, 783 survived,
+137 uncovered, 25 timed out; 1839 compile errors counted separately. The earlier P18 live evidence
+is for `94e17c4b17c24ba1c9d48edc3e1c819822684498`, not this SHA. No external audit or current
+deployment authorization follows from this evidence. See [next campaign](ADVERSARIAL-QUALIFICATION.md).

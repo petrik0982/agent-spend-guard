@@ -32,12 +32,12 @@ What this project does **not** protect against. If one of these matters to you, 
 ## Not built yet
 
 - **Live KMS/HSM certification.** A programmatic AWS KMS secp256k1 adapter is included; see [AWS-KMS.md](AWS-KMS.md).
-  Actual AWS/testnet acceptance and provider outage drills are pending. Google, Azure and hardware module
+  Owner-reported AWS/testnet acceptance and provider response-loss/deadline/IAM denial drills exist for earlier candidates. Renew evidence for the exact new candidate; independent deployment qualification remains pending. Google, Azure and hardware module
   adapters are not supplied. The standalone CLI still reads a key from the environment or a file. Do not use a
   mainnet key. The strict application integration needs external credentials, mTLS and persistent independent audit checkpoints.
 - **TLS has no certificate management.** The signer can serve HTTPS and demand client certificates, but it does not
-  reload certificates without a restart, check revocation lists, or pin the client certificate to an agent (any
-  certificate from the trusted CA plus a valid token works). It was tested with throw-away certificates, not against a
+  reload certificates without a restart or fetch revocation lists automatically. Optional configured CRLs and leaf pins bind a
+  certificate to the bearer principal; without pins a trusted CA certificate plus a valid token works. It was tested with throw-away certificates, not against a
   production PKI. Without `tls` it speaks plain HTTP: keep that on loopback or a private network.
 - **Audit log integrity.** Without `auditKey` the chain is plain SHA-256: it detects edits and deleted lines, not a
   rewrite of the whole file (measured in `test/audit-keyed.test.ts`). With `auditKey` (HMAC-SHA-256, at least 32 bytes) a
