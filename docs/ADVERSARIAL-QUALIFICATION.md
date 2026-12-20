@@ -21,3 +21,13 @@ container runtime/scan, scale, owner Docker, live KMS/testnet and manual review.
 different SHAs must remain distinct. Never treat an absent evidence item as a passing test.
 
 P19 baseline: P18.2 (see SECURITY-ASSURANCE). Stale historic assertions are not release evidence.
+
+## P20 optional conservative settlement window
+
+Programmatic signer option `conservativeSettlementWindow: true` requires a durable store and
+wallet policy. It adds a conservative per-asset check against the wallet daily budget:
+signed/settled rows count until their last possible validity plus one day, unresolved and
+missing-validity rows remain charged. This is not a blockchain settlement report, a priced USD
+cap, or a guarantee against external signers. All history must be retained, clocks trustworthy;
+the option is sticky on the ledger. No pruning or downgrade. This reference source-row scan is
+opt-in, intentionally not the default optimized admission path; measure before large deployments.

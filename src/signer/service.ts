@@ -8,6 +8,7 @@ import { formatAtomic } from "../money.js";
 import { assertKnownKeys, decisionHistoryStart, evaluate, resolvePolicy, isOutstanding, type ResolvedPolicy } from "../policy.js";
 import { currentDailyRecords, decisionRecords, MemoryStore, type SpendStore, type StoreReadTx } from "../store.js";
 import type { AssetRule, GuardPolicy, PaymentInput } from "../types.js";
+import { settlementWindowExposure } from "./exposure.js";
 import { parseTransferAuthorization, SignerDenied } from "./typed-data.js";
 
 export const sha256Hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -65,6 +66,8 @@ export interface SignerOptions {
   agents: Record<string, SignerAgent>;
   /** Optional wallet-wide policy: enforced in the same transaction as each agent's policy. */
   walletPolicy?: SignerPolicy;
+  /** Also charge all possible wallet settlements in the last rolling day against the wallet daily cap. */
+  conservativeSettlementWindow?: boolean;
   /** Strict deployment profile, no plaintext keys, ephemeral stores, open payees, or missing wallet ceiling. */
   production?: boolean;
   maxOutstandingPerAgent?: number;
@@ -213,6 +216,10 @@ export class SignerService {
             throw new Error("walletPolicy must cover every agent asset with matching decimals");
         }
     }
+    if (opts.conservativeSettlementWindow !== undefined && typeof opts.conservativeSettlementWindow !== "boolean")
+      throw new Error("conservativeSettlementWindow must be true or false");
+    if (opts.conservativeSettlementWindow && (!this.walletPolicy || !this.store.durable))
+      throw new Error("conservative settlement window requires a durable wallet policy");
     if (opts.production) {
       if (opts.keyProtection !== "external" || !this.store.durable || !opts.auditPath || !opts.auditKey || !this.walletPolicy)
         throw new Error("production requires external key protection, durable store, keyed file audit and walletPolicy");
@@ -232,6 +239,9 @@ export class SignerService {
       if (bound !== undefined && bound !== scope) throw new Error("store belongs to a different signer wallet");
       if (fingerprint !== undefined && fingerprint !== policyFingerprint && !(fingerprint === sha256Hex("null") && this.walletPolicy))
         throw new Error("wallet policy changed: migrate the ledger offline");
+      if (this.store.getFlag("settlementWindowRequired") === "true" && !opts.conservativeSettlementWindow)
+        throw new Error("store requires conservative settlement window; downgrade refused");
+      if (opts.conservativeSettlementWindow) this.store.setFlag("settlementWindowRequired", "true");
       this.store.setFlag("signerWallet", scope);
       this.store.setFlag("walletPolicyFingerprint", policyFingerprint);
     });
@@ -298,7 +308,10 @@ export class SignerService {
   }
 
   private profileMatches(): boolean {
-    return this.store.getFlag("signerProduction") !== "true" || this.production;
+    return (
+      (this.store.getFlag("signerProduction") !== "true" || this.production) &&
+      (this.store.getFlag("settlementWindowRequired") !== "true" || this.opts.conservativeSettlementWindow === true)
+    );
   }
 
   get address(): `0x${string}` {
@@ -465,6 +478,11 @@ export class SignerService {
         const cap = evaluate(this.walletPolicy, input, history(this.walletPolicy));
         if (cap.action !== "allow")
           return { code: "OVER_WALLET_BUDGET", message: cap.action === "deny" ? cap.message : cap.reason } as const;
+        if (this.opts.conservativeSettlementWindow) {
+          const asset = this.walletPolicy.assets.find((a) => a.network === input.network && a.asset === input.asset)!;
+          if (settlementWindowExposure(tx, input, nowMs) + BigInt(input.amount) > BigInt(asset.dailyBudget))
+            return { code: "OVER_WALLET_BUDGET", message: "possible settlement-window exposure exceeds wallet daily cap" } as const;
+        }
       }
       tx.insert({
         id: p.nonce,
