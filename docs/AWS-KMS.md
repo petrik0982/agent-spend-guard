@@ -50,10 +50,15 @@ of being reported as a successful drill. Both use randomly chosen synthetic EIP-
 do not broadcast a transaction or target a real token. Both verify durable ambiguous liability, audit integrity,
 halt/restart/resume, nonce replay rejection and no additional provider call when the budget is exhausted.
 The AWS CLI bridge disables configured endpoint overrides, opts out of retries and bounds subprocess time.
-Its failure categories are diagnostics, never proof of absence of a signature.
+Its failure categories are diagnostics, never proof of absence of a signature. AWS CLI service-error headers
+may include a retry-count annotation even for a single attempt; the bridge recognizes both header formats.
+An unrecognized header remains an unknown failure and cannot satisfy the IAM-denial drill.
 
 For IAM failure, prepare a second dedicated profile with GetPublicKey permission for the same isolated key,
-but denied Sign. Confirm the identity first:
+but denied Sign. Confirm that the two profiles resolve to distinct non-root identities with narrowly scoped
+permissions on the immutable test key ARN; both must be able to call GetPublicKey. Do not grant administrative
+or CloudTrail access to the signing identities just to make acceptance pass. If either GetPublicKey fails,
+check the user/role policy and the key policy independently. Confirm the identity first:
 
 ```sh
 aws sts get-caller-identity --profile your-test-readonly-profile

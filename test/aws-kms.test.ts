@@ -321,17 +321,19 @@ assert.equal(val("--cli-read-timeout"),"5");
 assert.equal(process.env.AWS_MAX_ATTEMPTS,"1");
 assert.equal(process.env.AWS_IGNORE_CONFIGURED_ENDPOINT_URLS,"true");
 assert.equal(process.env.AWS_CLI_AUTO_PROMPT,"off");
-if (args[1]==="get-public-key") {
-  console.log(JSON.stringify({ KeyId:val("--key-id"), PublicKey:"AQID" }));
-} else {
+if (args[1]!=="get-public-key") {
   assert.equal(args[1],"sign");
   assert.equal(val("--message-type"),"DIGEST");
   assert.equal(val("--signing-algorithm"),"ECDSA_SHA_256");
   assert.equal(val("--message"),Buffer.alloc(32,7).toString("base64"));
-  if (process.env.ASG_FIXTURE_FAILURE) {
-    console.error(process.env.ASG_FIXTURE_FAILURE + ": untrusted-provider-detail");
-    process.exit(1);
-  }
+}
+if (process.env.ASG_FIXTURE_FAILURE) {
+  console.error(process.env.ASG_FIXTURE_FAILURE + ": untrusted-provider-detail");
+  process.exit(1);
+}
+if (args[1]==="get-public-key") {
+  console.log(JSON.stringify({ KeyId:val("--key-id"), PublicKey:"AQID" }));
+} else {
   console.log(JSON.stringify({ KeyId:val("--key-id"), SigningAlgorithm:val("--signing-algorithm"), Signature:"BAUG" }));
 }
 `,
@@ -345,6 +347,22 @@ if (args[1]==="get-public-key") {
     expect(await api.sign(input)).toMatchObject({ Signature: Buffer.from([4, 5, 6]) });
     for (const [message, category] of [
       ["An error occurred (AccessDeniedException) when calling the Sign operation", "access-denied"],
+      ["aws: [ERROR]: An error occurred (AccessDeniedException) when calling the Sign operation (reached max retries: 0)", "access-denied"],
+      ["An error occurred (AccessDenied) when calling the Sign operation (reached max retries: 2)", "access-denied"],
+      ["aws: [ERROR]: An error occurred (DisabledException) when calling the Sign operation (reached max retries: 0)", "disabled"],
+      [
+        "aws: [ERROR]: An error occurred (KMSInvalidStateException) when calling the Sign operation (reached max retries: 0)",
+        "invalid-state",
+      ],
+      [
+        "aws: [ERROR]: An error occurred (AccessDeniedException) when calling the GetPublicKey operation (reached max retries: 0)",
+        "unknown",
+      ],
+      ["aws: [ERROR]: An error occurred (AccessDeniedException) when calling the Sign operation (unexpected suffix)", "unknown"],
+      [
+        "An error occurred (InternalException) when calling the Sign operation: An error occurred (AccessDeniedException) when calling the Sign operation",
+        "unknown",
+      ],
       ["An error occurred (DisabledException) when calling the Sign operation", "disabled"],
       ["An error occurred (KMSInvalidStateException) when calling the Sign operation", "invalid-state"],
       ["transport failed", "unknown"],
@@ -355,6 +373,11 @@ if (args[1]==="get-public-key") {
       expect(failure).toMatchObject({ category, operation: "sign" });
       expect(String(failure)).not.toContain("untrusted-provider-detail");
     }
+    vi.stubEnv(
+      "ASG_FIXTURE_FAILURE",
+      "aws: [ERROR]: An error occurred (AccessDeniedException) when calling the GetPublicKey operation (reached max retries: 0)",
+    );
+    await expect(api.getPublicKey({ KeyId: arn })).rejects.toMatchObject({ operation: "get-public-key", category: "access-denied" });
   } finally {
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });

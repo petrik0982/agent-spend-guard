@@ -55,9 +55,11 @@ export function awsKmsCli(): AwsKmsApi {
       const stderr =
         typeof error === "object" && error !== null && "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
       const operation = op === "sign" ? "Sign" : "GetPublicKey";
+      // AWS CLI may insert a retry-count annotation before the colon, even with max attempts set to one.
+      // Match only the service-error header for the requested operation, not text within the error body.
       const code = new RegExp(
-        `An error occurred \\((AccessDeniedException|AccessDenied|DisabledException|KMSInvalidStateException)\\) when calling the ${operation} operation:`,
-      ).exec(stderr)?.[1];
+        `^(?:aws: \\[ERROR\\]: )?An error occurred \\((AccessDeniedException|AccessDenied|DisabledException|KMSInvalidStateException)\\) when calling the ${operation} operation(?: \\(reached max retries: [0-9]+\\))?:`,
+      ).exec(stderr.trimStart())?.[1];
       throw new AwsKmsCliFailure(
         op,
         code?.startsWith("AccessDenied")
