@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SpendGuardCloudClient, SpendGuardCloudError } from "../src/cloud.js";
@@ -37,10 +37,12 @@ describe("SpendGuardCloudClient", () => {
   it("sends only version and runtime status in an authenticated heartbeat", async () => {
     const files = await setup();
     const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-      if (String(_input).endsWith("/api/agents/enroll"))
+      const requestUrl = typeof _input === "string" ? _input : _input instanceof Request ? _input.url : _input.href;
+      if (requestUrl.endsWith("/api/agents/enroll"))
         return Response.json({ agent_id: agentId, token: gateway, heartbeat_interval_seconds: 60 }, { status: 201 });
       expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${gateway}`);
-      expect(JSON.parse(String(init?.body))).toEqual({ version: "0.1.0", runtime_status: "degraded" });
+      expect(typeof init?.body).toBe("string");
+      if (typeof init?.body === "string") expect(JSON.parse(init.body)).toEqual({ version: "0.1.0", runtime_status: "degraded" });
       return Response.json({ ok: true, agent_id: agentId, server_time: new Date().toISOString() });
     });
     const client = new SpendGuardCloudClient({ url: "https://cloud.example.test", enrollmentToken: token, ...files, fetch: fetcher });
@@ -71,9 +73,23 @@ describe("SpendGuardCloudClient", () => {
     expect((caught as SpendGuardCloudError).status).toBe(401);
   });
 
-  it("refuses symlinked or overly permissive credential files", async () => {
+  it("refuses symlinked credential files", async () => {
     const files = await setup();
+    await mkdir(join(directory, "agent"), { recursive: true });
+    const target = join(directory, "target.json");
+    await writeFile(target, JSON.stringify({ schema: 1, cloud_url: "https://cloud.example.test", agent_id: agentId, token: gateway }));
+    await symlink(target, files.credentialPath);
     const client = new SpendGuardCloudClient({ url: "https://cloud.example.test", credentialPath: files.credentialPath });
-    await expect(client.heartbeat()).rejects.toThrow("missing");
+    await expect(client.heartbeat()).rejects.toThrow("not a symlink");
+  });
+
+  it("refuses credential files with group or other permissions", async () => {
+    if (process.platform === "win32") return;
+    const files = await setup();
+    await mkdir(join(directory, "agent"), { recursive: true });
+    await writeFile(files.credentialPath, JSON.stringify({ schema: 1, cloud_url: "https://cloud.example.test", agent_id: agentId, token: gateway }), { mode: 0o644 });
+    await chmod(files.credentialPath, 0o644);
+    const client = new SpendGuardCloudClient({ url: "https://cloud.example.test", credentialPath: files.credentialPath });
+    await expect(client.heartbeat()).rejects.toThrow("permissions are too broad");
   });
 });
