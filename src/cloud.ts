@@ -216,7 +216,7 @@ export class SpendGuardCloudClient {
     } catch (error) {
       await unlink(temporary).catch(() => {});
       if ((error as NodeJS.ErrnoException).code === "EEXIST")
-        throw new Error("credential file already exists; refusing to overwrite it");
+        throw new Error("credential file already exists; refusing to overwrite it", { cause: error });
       throw error;
     }
     await unlink(temporary);
