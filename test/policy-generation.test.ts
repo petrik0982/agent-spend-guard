@@ -70,16 +70,15 @@ it("rejects unsupported generation configurations and cannot unset a registered 
     account: { address: payer, signTypedData: () => Promise.resolve(signature) },
     agents: { a: { policy, tokenSha256: sha256Hex("agent") } },
     adminTokenSha256: sha256Hex("admin"),
-    policyGeneration: 1,
   };
   try {
-    expect(() => new SignerService(opts)).toThrow("policyGeneration requires a durable store");
+    expect(() => new SignerService({ ...opts, policyGeneration: 1 })).toThrow("policyGeneration requires a durable store");
     for (const policyGeneration of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
       expect(() => new SignerService({ ...opts, store, policyGeneration })).toThrow("positive safe integer");
     }
-    new SignerService({ ...opts, store });
+    new SignerService({ ...opts, store, policyGeneration: 1 });
     expect(JSON.parse(store.getFlag("signerPolicyGeneration") ?? "null")).toMatchObject({ generation: 1 });
-    expect(() => new SignerService({ ...opts, store, policyGeneration: undefined })).toThrow("downgrade refused");
+    expect(() => new SignerService({ ...opts, store })).toThrow("downgrade refused");
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });
