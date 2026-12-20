@@ -85,3 +85,13 @@ It is a conservative operator check, not trusted external time. Configure it wit
 policy generation; if it trips, verify time, stop all processes and document an operator-approved
 configuration change, never silently edit the floor. Physical power/storage faults and RPO
 beyond the last independent anchor still require staging qualification.
+
+## P27 finalized freshness
+
+Independent RPC verifier optionally accepts a third argument `{maxFinalizedAgeMs, now?}`.
+Both agreeing at an excessively old or future common block still yields unknown. A finalized
+head retreat or same-height change during verification fails closed even above the common height.
+Choose age tolerance for the actual network/finality behavior and monitor lag; do not reduce
+finality to a head confirmation count. Nonce used does not independently prove the exact
+transfer amount or distinguish cancellation on all contracts: qualification must check actual
+receipts, expected token logs and isolated balances. Common-mode dishonest RPCs remain a risk.

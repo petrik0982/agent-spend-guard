@@ -129,8 +129,13 @@ export function finalizedChainVerifier(clientFor: (network: string) => Finalized
 export function independentFinalizedChainVerifier(
   clientsFor: (network: string) => readonly [FinalizedContractClient, FinalizedContractClient] | undefined,
   timeoutMs = 10_000,
+  freshness?: { maxFinalizedAgeMs: number; now?: () => number },
 ): ChainVerifier {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) throw new Error("RPC timeout must be 1..60000 ms");
+  const maxAge = freshness?.maxFinalizedAgeMs;
+  const now = freshness?.now ?? Date.now;
+  if (freshness !== undefined && (!Number.isSafeInteger(maxAge) || maxAge! <= 0))
+    throw new Error("finalized age limit must be a positive safe integer");
   type Block = Awaited<ReturnType<FinalizedContractClient["getBlock"]>>;
   const valid = (b: Block): b is Block & { number: bigint; hash: string } =>
     typeof b.number === "bigint" &&
@@ -179,13 +184,21 @@ export function independentFinalizedChainVerifier(
       !same(blockA, againB) ||
       !valid(finalA) ||
       !valid(finalB) ||
-      finalA.number < number ||
-      finalB.number < number ||
+      finalA.number < headA.number ||
+      finalB.number < headB.number ||
+      (finalA.number === headA.number && !same(finalA, headA)) ||
+      (finalB.number === headB.number && !same(finalB, headB)) ||
       (finalA.number === number && !same(finalA, blockA)) ||
       (finalB.number === number && !same(finalB, blockA)) ||
       usedA !== usedB
     )
       return "unknown";
+    if (maxAge !== undefined) {
+      const wall = now();
+      if (!Number.isSafeInteger(wall) || wall < 0) return "unknown";
+      const age = BigInt(wall) - blockA.timestamp * 1000n;
+      if (age < 0n || age > BigInt(maxAge)) return "unknown";
+    }
     if (usedA === true) return "used";
     if (usedA !== false) return "unknown";
     return q.notBefore !== undefined && Number.isSafeInteger(q.notBefore) && blockA.timestamp * 1000n > BigInt(q.notBefore)
@@ -198,7 +211,7 @@ export function independentFinalizedChainVerifier(
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([
-          check(q),
+          check({ ...q }),
           new Promise<AuthorizationStatus>((resolve) => {
             timer = setTimeout(() => resolve("unknown"), timeoutMs);
           }),

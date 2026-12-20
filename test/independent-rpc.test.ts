@@ -86,3 +86,28 @@ it.each([
     b = rpc(10n, right).client;
   expect(await independentFinalizedChainVerifier(() => [a, b]).authorizationState(query)).toBe("unknown");
 });
+
+it("optionally refuses a common finalized block too stale or in the future even when both RPCs agree", async () => {
+  const a = rpc(10n, false).client,
+    b = rpc(12n, false).client;
+  let now = 12_000;
+  const v = independentFinalizedChainVerifier(() => [a, b], 1000, { maxFinalizedAgeMs: 2000, now: () => now });
+  expect(await v.authorizationState(query)).toBe("finalized-unused");
+  now++;
+  expect(await v.authorizationState(query)).toBe("unknown");
+  now = 9999;
+  expect(await v.authorizationState(query)).toBe("unknown");
+  expect(() => independentFinalizedChainVerifier(() => [a, b], 1000, { maxFinalizedAgeMs: 0 })).toThrow("age limit");
+});
+
+it("refuses a retreat of the faster finalized head even above the common height", async () => {
+  const a = rpc(10n, false).client,
+    b = rpc(13n, false).client;
+  const read = b.getBlock;
+  let finalReads = 0;
+  b.getBlock = async (args) => {
+    if ("blockTag" in args && ++finalReads > 1) return { number: 12n, timestamp: 12n, hash: hash("a") };
+    return read(args);
+  };
+  expect(await independentFinalizedChainVerifier(() => [a, b]).authorizationState(query)).toBe("unknown");
+});
