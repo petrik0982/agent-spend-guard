@@ -2,7 +2,7 @@ name: scale qualification
 
 on:
   push:
-    branches: ["petrik0982/audit3/release-p10-*", "petrik0982/audit3/release-p18-*"]
+    branches: ["petrik0982/audit3/release-p10-*", "petrik0982/audit3/release-p18-*", "petrik0982/audit4/release-*"]
   workflow_dispatch:
 
 permissions:

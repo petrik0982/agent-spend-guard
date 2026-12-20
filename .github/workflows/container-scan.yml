@@ -2,7 +2,7 @@ name: container security scan
 
 on:
   push:
-    branches: [main, "petrik0982/audit3/p6-container-hardening", "petrik0982/audit3/release-*"]
+    branches: [main, "petrik0982/audit3/p6-container-hardening", "petrik0982/audit3/release-*", "petrik0982/audit4/release-*"]
   pull_request:
   workflow_dispatch:
 

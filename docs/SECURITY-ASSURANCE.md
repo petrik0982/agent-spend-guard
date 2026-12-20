@@ -92,3 +92,5 @@ were reported successful. Nine mutation groups, 4199 valid mutants, 3254 killed,
 137 uncovered, 25 timed out; 1839 compile errors counted separately. The earlier P18 live evidence
 is for `94e17c4b17c24ba1c9d48edc3e1c819822684498`, not this SHA. No external audit or current
 deployment authorization follows from this evidence. See [next campaign](ADVERSARIAL-QUALIFICATION.md).
+
+Current follow-up scope and limitations: [Adversarial qualification (P19–P30)](ADVERSARIAL-QUALIFICATION.md).

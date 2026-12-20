@@ -47,6 +47,7 @@
     "format": "node tools/node_modules/prettier/bin/prettier.cjs --write .",
     "format:check": "node tools/node_modules/prettier/bin/prettier.cjs --check .",
     "tools:install": "npm ci --prefix tools",
+    "test:pentest": "vitest run test/pentest --reporter=verbose",
     "test:specification": "vitest run test/specification --reporter=verbose --silent=false",
     "live:resume": "tsx examples/live/testnet-resume.ts"
   },

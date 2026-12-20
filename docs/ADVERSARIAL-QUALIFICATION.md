@@ -125,3 +125,17 @@ durable row states and continued legitimate use. The composed SQLite campaign is
 more exploration. Existing broader specification campaigns continue to honor FC_RUNS.
 The new production modules are included in the full Stryker signer-service inventory, without
 relaxing the measured baseline. Targeted mutations supplement that campaign, not replace it.
+
+## P30 exact-candidate release evidence
+
+The audit4 release branch triggers CI, CodeQL, secrets, container scanning, full mutation and
+scale workflows. Dispatch specification exploration for the same SHA. The package job now
+retains the actual tested tarball, its source commit and SHA-256. This is a digest manifest,
+not a signed attestation or proof of an uncompromised builder. Verify the exact build/scan and
+mutation artifacts before merging. Run `npm run test:pentest` on an isolated host or Docker
+acceptance container; external staging pentesting is a separate gate. Real AWS and Base Sepolia
+results from previous candidates demonstrate those candidates only. Record fresh results with
+the new SHA and keep secrets, keys, private audit logs and unredacted infrastructure out of Git.
+
+The independent reviewer must assess the actual signer deployment and privilege boundaries,
+not only the code. No P19–P30 result grants mainnet or commercial deployment authorization.

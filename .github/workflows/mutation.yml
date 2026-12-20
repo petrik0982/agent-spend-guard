@@ -4,7 +4,7 @@ name: mutation
 # Fresh full gating on release candidates or security-relevant PRs; daily and on-demand runs remain.
 on:
   push:
-    branches: ["petrik0982/audit3/release-*"]
+    branches: ["petrik0982/audit3/release-*", "petrik0982/audit4/release-*"]
   pull_request:
     branches: [main]
     paths:
