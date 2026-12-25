@@ -71,12 +71,12 @@
     "fast-check": "^4.11.1",
     "tsx": "^4.19.0",
     "typescript": "^5.9.3",
-    "viem": "^2.0.0",
+    "viem": "^2.58.15",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "@x402/core": "^2.34.0",
-    "viem": "^2.0.0"
+    "viem": "^2.58.15"
   },
   "peerDependenciesMeta": {
     "@x402/core": {
